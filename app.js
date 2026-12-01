@@ -43,6 +43,7 @@ const CHAVES = {
   ativo:      'serie.treino_ativo',        // { dia: 'A', inicio: ISO } do treino em andamento
   usuario:    'serie.usuario',             // id da conta dona dos dados guardados neste aparelho
   contas:     'serie.contas',              // [{ id, email, sessao }] contas entradas neste aparelho, para trocar
+  dicaEditar: 'serie.dica_editar',         // quantas vezes já abriu a edição de um treino (some a dica)
   dadosDe:    'serie.dados.',              // + id: os dados locais de uma conta enquanto outra está em uso
 };
 
@@ -399,6 +400,7 @@ const estado = {
   padraoSheet: { reps: null, carga: null },   // padrões escolhidos nas roletas do sheet
   grafFiltro: { ex: null, treino: 'todos', de: null, ate: null },   // filtro da tela Gráficos (datas 'aaaa-mm-dd')
   grafMetrica: 'rm',
+  grafTreino: null,       // treino (A–D) das barras "Volume por treino" nos Gráficos
 };
 
 let exerciciosPorDia = Object.assign({ A: [], B: [], C: [], D: [] }, store.ler(CHAVES.exercicios, {}));
@@ -1377,7 +1379,85 @@ function renderExercicio({ animarNova = false } = {}) {
   $('#feitas-vazio').hidden = feitas.length > 0;
   $('#feitas-vazio').textContent = 'Nenhuma série ainda. Gire as roletas e registre.';
   $('#btn-desfazer').hidden = feitas.length === 0;
+  renderUltimaVez(feitas);
   renderControles();
+}
+
+/* Séries da última data (antes de hoje) em que este exercício foi feito, em qualquer treino. */
+function ultimaSessaoDe(exercicio) {
+  const hoje = hojeChave();
+  let chave = null;
+  cache.forEach((s) => {
+    if (s.exercicio !== exercicio) return;
+    const k = chaveData(s.criado_em);
+    if (k < hoje && (!chave || k > chave)) chave = k;
+  });
+  if (!chave) return null;
+  const series = cache.filter((s) => s.exercicio === exercicio && chaveData(s.criado_em) === chave)
+    .sort((a, b) => a.numero_serie - b.numero_serie || a.criado_em.localeCompare(b.criado_em));
+  return { chave, series };
+}
+
+/* Peso de uma série para comparar: volume quando tem carga, senão as reps. */
+const pesoSerie = (s) => (s.carga_kg == null ? s.repeticoes : s.repeticoes * s.carga_kg);
+
+/* A última vez, série a série: a próxima a fazer fica marcada e as já feitas hoje ganham
+   ▲ / ▼ / = contra a mesma série daquele dia. A barra enche com o volume de hoje. */
+function renderUltimaVez(feitas) {
+  const box = $('#ultima-vez');
+  const ult = ultimaSessaoDe(estado.exercicio);
+  box.hidden = !ult;
+  if (!ult) return;
+  box.dataset.dia = estado.dia;
+  const d = parseChave(ult.chave);
+  const dias = diasEntre(hojeChave(), ult.chave);
+  $('#ultima-data').textContent = dias === 1 ? 'ontem' : `${diaSemanaCurto(ult.chave)} ${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}`;
+
+  const volAnt = volumeDe(ult.series);
+  const volHoje = volumeDe(feitas);
+  const vol = $('#ultima-vol');
+  vol.innerHTML = '';
+  if (volAnt) {
+    const b = document.createElement('b');
+    b.textContent = fmtKg(volHoje);
+    vol.append(b, ` / ${fmtVolume(volAnt)}`);
+    vol.classList.toggle('is-bateu', volHoje >= volAnt);
+    vol.setAttribute('aria-label', `Volume de hoje ${fmtVolume(volHoje)} de ${fmtVolume(volAnt)} da última vez`);
+  }
+  const barra = $('#ultima-barra');
+  barra.parentElement.hidden = !volAnt;
+  barra.style.width = `${Math.min(100, volAnt ? (volHoje / volAnt) * 100 : 0)}%`;
+  barra.classList.toggle('is-bateu', volAnt > 0 && volHoje >= volAnt);
+
+  const chips = $('#ultima-chips');
+  chips.innerHTML = '';
+  let alvo = null;
+  ult.series.forEach((s, i) => {
+    const el = document.createElement('span');
+    el.className = 'chip ultima-chip';
+    el.innerHTML = '<span class="chip-n"></span><span></span>';
+    el.firstChild.textContent = `S${i + 1}`;
+    el.lastChild.textContent = s.carga_kg == null ? `${s.repeticoes} reps` : `${s.repeticoes} × ${fmtKg(s.carga_kg)}`;
+    let desc = `Série ${i + 1} da última vez: ${fmtSerie(s.repeticoes, s.carga_kg)}`;
+    const hoje = feitas[i];
+    if (hoje) {
+      const dif = pesoSerie(hoje) - pesoSerie(s);
+      const tipo = dif > 0 ? 'is-up' : dif < 0 ? 'is-down' : 'is-eq';
+      el.classList.add('is-feita', tipo);
+      el.insertAdjacentHTML('beforeend', `<span class="ultima-cmp" aria-hidden="true">${dif > 0 ? '▲' : dif < 0 ? '▼' : '='}</span>`);
+      desc += `. Hoje: ${fmtSerie(hoje.repeticoes, hoje.carga_kg)}, ${dif > 0 ? 'mais' : dif < 0 ? 'menos' : 'igual'}`;
+    } else if (i === feitas.length) {
+      el.classList.add('is-alvo');
+      alvo = el;
+      desc += ', a próxima';
+    }
+    el.setAttribute('aria-label', desc);
+    chips.appendChild(el);
+  });
+  // A próxima fica à vista, com a anterior inteira ao lado para comparar.
+  if (!alvo) chips.scrollLeft = feitas.length ? chips.scrollWidth : 0;
+  else if (alvo.offsetLeft + alvo.offsetWidth + 16 <= chips.clientWidth) chips.scrollLeft = 0;
+  else chips.scrollLeft = (alvo.previousElementSibling || alvo).offsetLeft - 16;
 }
 
 function registrarSerie() {
@@ -1854,6 +1934,9 @@ function renderHistorico() {
   lista.appendChild(frag);
   if (alvo) requestAnimationFrame(() => alvo.scrollIntoView({ block: 'start' }));
 
+  // A dica de segurar some depois que a edição já foi usada algumas vezes.
+  $('#hist-dica').hidden = !filtradas.length || store.ler(CHAVES.dicaEditar, 0) >= 3;
+
   const vazio = $('#hist-vazio');
   vazio.hidden = filtradas.length > 0;
   if (!filtradas.length) {
@@ -1873,6 +1956,7 @@ function abrirEdicaoDia(k, dia) {
   const series = cache.filter((s) => s.dia_treino === dia && chaveData(s.criado_em) === k)
     .sort((a, b) => a.criado_em.localeCompare(b.criado_em) || a.numero_serie - b.numero_serie);
   if (!series.length) return;
+  store.gravar(CHAVES.dicaEditar, store.ler(CHAVES.dicaEditar, 0) + 1);
   rascunhoDia = { k, dia, series: series.map((s) => ({ ...s })), removidos: new Set(), aberta: null, mudou: false };
   $('#dia-badge').dataset.dia = dia;
   $('#dia-nome').textContent = NOMES_TREINO[dia];
@@ -1905,17 +1989,28 @@ function renderListaDia() {
     const bloco = document.createElement('section');
     bloco.className = 'dia-ex';
     bloco.dataset.ex = nome;
-    bloco.innerHTML = '<div class="dia-ex-head"><strong></strong><b class="dia-ex-vol"></b></div>';
+    bloco.innerHTML = '<div class="dia-ex-head"><strong></strong><b class="dia-ex-vol"></b><button type="button" class="dia-lixo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button></div>';
     bloco.querySelector('strong').textContent = nome;
+    const lixoEx = bloco.querySelector('.dia-lixo');
+    lixoEx.setAttribute('aria-label', `Remover ${nome} deste treino`);
+    lixoEx.addEventListener('click', () => {
+      vibrar(12);
+      series.forEach((s) => rascunhoDia.removidos.add(s.id));
+      if (series.some((s) => s.id === rascunhoDia.aberta)) rascunhoDia.aberta = null;
+      rascunhoDia.mudou = true;
+      sumirERedesenhar(bloco);
+    });
     series.sort((a, b) => a.numero_serie - b.numero_serie).forEach((s, i) => {
       const linha = document.createElement('div');
       linha.className = 'dia-serie' + (rascunhoDia.aberta === s.id ? ' is-aberta' : '');
       linha.innerHTML = `
-        <button type="button" class="dia-serie-linha" aria-expanded="${rascunhoDia.aberta === s.id}">
-          <span class="dia-serie-n">${i + 1}</span>
-          <span class="dia-serie-val"></span>
-          <svg class="dia-serie-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
-        </button>`;
+        <div class="dia-serie-topo">
+          <button type="button" class="dia-serie-linha" aria-expanded="${rascunhoDia.aberta === s.id}">
+            <span class="dia-serie-n">${i + 1}</span>
+            <span class="dia-serie-val"></span>
+          </button>
+          <button type="button" class="dia-lixo" aria-label="Remover a série ${i + 1}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button>
+        </div>`;
       const val = linha.querySelector('.dia-serie-val');
       val.textContent = fmtSerie(s.repeticoes, s.carga_kg);
       linha.querySelector('.dia-serie-linha').addEventListener('click', () => {
@@ -1923,23 +2018,22 @@ function renderListaDia() {
         vibrar(5);
         renderListaDia();
       });
+      linha.querySelector('.dia-lixo').addEventListener('click', () => {
+        vibrar(12);
+        rascunhoDia.removidos.add(s.id);
+        if (rascunhoDia.aberta === s.id) rascunhoDia.aberta = null;
+        rascunhoDia.mudou = true;
+        sumirERedesenhar(series.length === 1 ? bloco : linha);
+      });
       if (rascunhoDia.aberta === s.id) {
         const ed = document.createElement('div');
         ed.className = 'dia-serie-edit';
-        ed.innerHTML = '<div class="roletas"><div></div><div></div></div><button type="button" class="dia-serie-lixo" aria-label="Remover esta série"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button>';
+        ed.innerHTML = '<div class="roletas"><div></div><div></div></div>';
         linha.appendChild(ed);
         const [cReps, cCarga] = ed.querySelectorAll('.roletas > div');
         const mudou = () => { rascunhoDia.mudou = true; val.textContent = fmtSerie(s.repeticoes, s.carga_kg); atualizarTotaisDia(); };
         const rReps = criarRoleta(cReps, { valores: VALORES_REPS, fmt: String, unid: 'reps', rotulo: 'Repetições', aoMudar: (v) => { s.repeticoes = v; mudou(); } });
         const rCarga = criarRoleta(cCarga, { valores: VALORES_CARGA, fmt: fmtCargaRoleta, unid: 'kg', rotulo: 'Carga em kg', aoMudar: (v) => { s.carga_kg = v; mudou(); } });
-        ed.querySelector('.dia-serie-lixo').addEventListener('click', () => {
-          vibrar(12);
-          rascunhoDia.removidos.add(s.id);
-          rascunhoDia.aberta = null;
-          rascunhoDia.mudou = true;
-          const sair = linha.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(0.97)' }], { duration: 150, easing: 'ease-out', fill: 'forwards' });
-          sair.finished.then(renderListaDia).catch(renderListaDia);
-        });
         bloco.appendChild(linha);
         requestAnimationFrame(() => { rReps.definir(s.repeticoes); rCarga.definir(s.carga_kg); });
         return;
@@ -1951,7 +2045,34 @@ function renderListaDia() {
   if (!porEx.size) {
     lista.innerHTML = '<p class="empty">Todas as séries deste treino vão sair ao salvar.</p>';
   }
+  $('#dia-remover').hidden = !porEx.size;
   atualizarTotaisDia();
+}
+
+/* O que foi tirado some num instante antes de a lista se redesenhar. */
+function sumirERedesenhar(el) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { renderListaDia(); return; }
+  const sair = el.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(0.97)' }], { duration: 150, easing: 'ease-out', fill: 'forwards' });
+  sair.finished.then(renderListaDia).catch(renderListaDia);
+}
+
+/* Tira o treino inteiro daquele dia de uma vez, sem passar série por série. */
+function removerDiaInteiro() {
+  if (!rascunhoDia) return;
+  const { k, dia } = rascunhoDia;
+  const ids = new Set(rascunhoDia.series.map((s) => s.id));
+  const n = ids.size;
+  if (!confirm(`Remover o ${NOMES_TREINO[dia]} de ${dataCurta(parseChave(k))}?\n${n} ${n === 1 ? 'série vai sair' : 'séries vão sair'} da linha do tempo.`)) return;
+  ids.forEach((id) => enfileirarDelete(id));
+  cache = cache.filter((s) => !ids.has(s.id));
+  gravarCache();
+  estado.histAbertos.delete(`${k}|${dia}`);
+  vibrar(20);
+  rascunhoDia = null;
+  fecharSheet();
+  renderHistorico();
+  atualizarAoVivo();
+  processarFila();
 }
 
 /* Grava o rascunho: séries tiradas saem, as que ficaram são renumeradas por exercício
@@ -1989,6 +2110,7 @@ function salvarEdicaoDia() {
 function ligarHistorico() {
   $('#dia-cancelar').addEventListener('click', fecharSheet);
   $('#dia-salvar').addEventListener('click', salvarEdicaoDia);
+  $('#dia-remover').addEventListener('click', removerDiaInteiro);
   ligarArrasteSheet($('#dia-grab'), $('#sheet-dia'));
   $('#filtro-dia').addEventListener('change', (e) => {
     estado.filtroDia = e.target.value;
@@ -2311,6 +2433,85 @@ function criarBarrasVolume(dias) {
   return box;
 }
 
+/* Barras de volume, uma por treino feito, que deslizam para os lados (começa no mais
+   recente). Em cima de cada barra, a variação contra o treino anterior; tocar numa barra
+   mostra o volume e a data dela na leitura. `pct` é "data" → % já calculado. */
+function criarBarrasDeslizantes(sessoes, pct, { cor = null, recordes = null } = {}) {
+  const box = document.createElement('div');
+  box.className = 'vb';
+  const leitura = document.createElement('p');
+  leitura.className = 'gr-leitura vb-leitura';
+  const trilho = document.createElement('div');
+  trilho.className = 'vb-trilho';
+  const max = Math.max(1, ...sessoes.map((s) => s.volume));
+  let sel = sessoes.length - 1;
+  let semanaAnt = null;
+
+  const ler = () => {
+    const s = sessoes[sel];
+    leitura.innerHTML = '<strong></strong><span></span>';
+    leitura.firstChild.textContent = fmtVolume(s.volume);
+    leitura.lastChild.textContent = capitalizar(dataCurta(parseChave(s.chave))) + (s.dia && !cor ? ` · ${NOMES_TREINO[s.dia]}` : '');
+    trilho.querySelectorAll('.vb-col').forEach((c, i) => c.classList.toggle('is-sel', i === sel));
+  };
+
+  sessoes.forEach((s, i) => {
+    // Começo de cada semana marcado com um traço, para se achar ao deslizar.
+    const semana = semanaDeslDe(s.chave);
+    if (semanaAnt !== null && semana !== semanaAnt) trilho.insertAdjacentHTML('beforeend', '<span class="vb-semana" aria-hidden="true"></span>');
+    semanaAnt = semana;
+
+    const col = document.createElement('button');
+    col.type = 'button';
+    col.className = 'vb-col';
+    if (s.dia) col.dataset.dia = s.dia;
+    if (cor) col.dataset.dia = cor;
+    const p = pct.get(s.chave);
+    const n = p == null ? null : Math.round(p);
+    const tipo = n == null ? '' : n > 0 ? 'is-up' : n < 0 ? 'is-down' : 'is-eq';
+    const d = parseChave(s.chave);
+    col.innerHTML = `
+      <span class="vb-pct ${tipo}"></span>
+      <span class="vb-area"><span class="vb-barra" style="height:${Math.max(3, (s.volume / max) * 100)}%">${recordes && recordes.has(s.chave) ? '<span class="vb-pr" aria-hidden="true">★</span>' : ''}</span></span>
+      <span class="vb-data"><b>${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}</b><span>${diaSemanaCurto(s.chave)}</span></span>`;
+    col.querySelector('.vb-pct').textContent = n == null ? '' : n > 0 ? `▲${n}%` : n < 0 ? `▼${-n}%` : '=';
+    col.setAttribute('aria-label', `${dataCurta(d)}: ${fmtVolume(s.volume)}${recordes && recordes.has(s.chave) ? ', recorde' : ''}${n == null ? '' : n === 0 ? ', igual ao anterior' : `, ${Math.abs(n)}% ${n > 0 ? 'a mais' : 'a menos'} que o anterior`}`);
+    col.addEventListener('click', () => { sel = i; vibrar(5); ler(); });
+    trilho.appendChild(col);
+  });
+
+  box.append(leitura, trilho);
+  ler();
+  // Abre no treino mais recente, à direita; a borda esmaece onde ainda há barras escondidas.
+  const bordas = () => {
+    trilho.classList.toggle('tem-antes', trilho.scrollLeft > 4);
+    trilho.classList.toggle('tem-depois', trilho.scrollLeft + trilho.clientWidth < trilho.scrollWidth - 4);
+  };
+  trilho.addEventListener('scroll', bordas, { passive: true });
+  requestAnimationFrame(() => { trilho.scrollLeft = trilho.scrollWidth; bordas(); });
+  return box;
+}
+
+/* Volume de cada data de uma lista de séries, em ordem: [{ chave, volume, dia }]. */
+function volumesPorData(series) {
+  const porData = new Map();
+  series.forEach((s) => {
+    if (s.carga_kg == null) return;
+    const k = chaveData(s.criado_em);
+    const v = porData.get(k) || { chave: k, volume: 0, dia: s.dia_treino };
+    v.volume += s.repeticoes * s.carga_kg;
+    porData.set(k, v);
+  });
+  return [...porData.values()].filter((v) => v.volume > 0).sort((a, b) => a.chave.localeCompare(b.chave));
+}
+
+/* "chave|data" → % de um mapa de volumeVsAnterior, filtrado para uma chave só. */
+function pctDe(mapa, chave) {
+  const m = new Map();
+  mapa.forEach((v, k) => { const [c, data] = [k.slice(0, k.lastIndexOf('|')), k.slice(k.lastIndexOf('|') + 1)]; if (c === chave) m.set(data, v); });
+  return m;
+}
+
 /* Evolução de um exercício no tempo: o eixo x respeita a distância real entre as datas. */
 function criarLinha(pontos, fmt) {
   const box = document.createElement('div');
@@ -2462,6 +2663,38 @@ function renderGraficosGeral(frag, series) {
     return { chave, partes, total: Object.values(partes).reduce((t, v) => t + v, 0) };
   }).filter((d) => d.total > 0);
 
+  // Volume a cada vez que um tipo de treino foi feito, com a variação contra a vez anterior.
+  const f = estado.grafFiltro;
+  const feitos = DIAS.filter((d) => series.some((s) => s.dia_treino === d && s.carga_kg != null));
+  if (feitos.length) {
+    if (f.treino !== 'todos') estado.grafTreino = f.treino;
+    else if (!feitos.includes(estado.grafTreino)) {
+      const ult = series.filter((s) => s.carga_kg != null).reduce((a, b) => (b.criado_em > a.criado_em ? b : a));
+      estado.grafTreino = ult.dia_treino;
+    }
+    const t = estado.grafTreino;
+    const secT = criarSecao('Volume por treino');
+    secT.classList.add('vb-card');
+    if (f.treino === 'todos') {
+      const chips = criarChips(DIAS.map((d) => [d, d]), t, (d) => { estado.grafTreino = d; }, 'Tipo de treino');
+      chips.classList.add('vb-treinos');
+      chips.querySelectorAll('button').forEach((b, i) => {
+        b.dataset.dia = DIAS[i];
+        b.disabled = !feitos.includes(DIAS[i]);
+        b.setAttribute('aria-label', `Treino ${DIAS[i]}, ${NOMES_TREINO[DIAS[i]]}`);
+      });
+      secT.appendChild(chips);
+    }
+    const nome = document.createElement('p');
+    nome.className = 'vb-nome';
+    nome.dataset.dia = t;
+    nome.innerHTML = '<span class="hist-badge vb-badge" aria-hidden="true"></span><strong></strong>';
+    nome.lastChild.textContent = NOMES_TREINO[t];
+    secT.appendChild(nome);
+    secT.appendChild(criarBarrasDeslizantes(volumesPorData(series.filter((s) => s.dia_treino === t)), pctDe(volumeTreinoVsAnterior(), t), { cor: t }));
+    frag.appendChild(secT);
+  }
+
   const vol = criarSecao('Volume por dia', 'Soma de todos os exercícios (reps × kg)');
   vol.appendChild(dias.length ? criarBarrasVolume(dias) : vazioGr('Nenhuma série com carga neste filtro.'));
   frag.appendChild(vol);
@@ -2533,10 +2766,12 @@ function renderGraficosExercicio(frag, series) {
   let melhor = 0;
   historicas.forEach((s) => { if (melhor > 0 && s.volume > melhor) recordes.add(s.chave); melhor = Math.max(melhor, s.volume); });
 
-  const vol = criarSecao('Evolução do volume', 'Volume de cada dia (reps × kg)');
-  const pontos = sessoes.filter((s) => s.volume > 0).map((s) => ({ chave: s.chave, valor: s.volume, pr: recordes.has(s.chave) }));
-  vol.appendChild(pontos.length ? criarLinha(pontos, fmtVolume) : vazioGr('Este exercício não tem carga registrada.'));
-  if (pontos.length === 1) vol.appendChild(vazioGr('Registre mais um dia para ver a evolução.'));
+  const vol = criarSecao('Volume a cada treino');
+  vol.classList.add('vb-card');
+  const barras = volumesPorData(series);
+  vol.appendChild(barras.length
+    ? criarBarrasDeslizantes(barras, pctDe(volumeExVsAnterior(), nome), { recordes })
+    : vazioGr('Este exercício não tem carga registrada.'));
   frag.appendChild(vol);
 
   const num = criarSecao('Resumo');

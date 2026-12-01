@@ -137,6 +137,20 @@
       <p class="muted small" id="feitas-vazio">Nenhuma série ainda. Escolha as reps e registre.</p>
     </section>
 
+    <!-- Última vez que este exercício foi feito: série a série, para bater ao vivo -->
+    <section class="ultima" id="ultima-vez" hidden>
+      <div class="section-head compact">
+        <span class="eyebrow ultima-tit">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>
+          <span>Última vez</span>
+          <span class="ultima-data" id="ultima-data"></span>
+        </span>
+        <span class="ultima-vol" id="ultima-vol"></span>
+      </div>
+      <div class="ultima-barra" aria-hidden="true"><i id="ultima-barra"></i></div>
+      <div class="chips ultima-chips" id="ultima-chips"></div>
+    </section>
+
     <div class="spacer"></div>
 
     <section class="roletas">
@@ -181,6 +195,10 @@
     </div>
 
     <div class="hist-scroll" id="hist-scroll">
+      <p class="hist-dica" id="hist-dica" hidden>
+        <span class="hist-dica-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 9.5V4a2 2 0 0 0-4 0v10"/><path d="M14 10V9a2 2 0 0 0-4 0v1"/><path d="M18 11v-1a2 2 0 0 0-4 0"/><path d="M18 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg></span>
+        <span>Segure um treino para editar</span>
+      </p>
       <div id="hist-list"></div>
       <p class="empty" id="hist-vazio" hidden></p>
     </div>
@@ -345,6 +363,10 @@
       <b class="dia-cab-vol" id="dia-vol"></b>
     </div>
     <div class="dia-lista" id="dia-lista"></div>
+    <button type="button" class="btn-remover btn-remover-dia" id="dia-remover">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>
+      <span>Remover treino inteiro</span>
+    </button>
   </div>
 
   <!-- ============ SHEET: CONTA (trocar, adicionar, sair) ============ -->

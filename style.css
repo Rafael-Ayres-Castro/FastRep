@@ -791,12 +791,13 @@ body.sheet-aberto .view:not([hidden]) { transform: scale(0.96); }
 .dia-cab-vol { font-size: 24px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .dia-lista { display: flex; flex-direction: column; gap: 12px; }
 .dia-ex { border-radius: var(--r-md); background: var(--surface-2); padding: 4px 0; }
-.dia-ex-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 12px 16px 6px; }
-.dia-ex-head strong { font-size: 17px; font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+.dia-ex-head { display: flex; align-items: center; gap: 10px; padding: 8px 8px 4px 16px; }
+.dia-ex-head strong { flex: 1; font-size: 17px; font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
 .dia-ex-vol { font-size: 17px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .dia-serie + .dia-serie { border-top: 1px solid var(--line); }
 .dia-serie { margin: 0 16px; }
-.dia-serie-linha { width: 100%; min-height: 52px; display: flex; align-items: center; gap: 12px; text-align: left; }
+.dia-serie-topo { display: flex; align-items: center; gap: 8px; margin-right: -8px; }
+.dia-serie-linha { flex: 1; min-width: 0; min-height: 52px; display: flex; align-items: center; gap: 12px; text-align: left; }
 .dia-serie-linha:active { transform: none; opacity: 0.7; }
 .dia-serie-n {
   width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0;
@@ -804,18 +805,41 @@ body.sheet-aberto .view:not([hidden]) { transform: scale(0.96); }
   display: grid; place-items: center; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums;
 }
 .dia-serie-val { flex: 1; min-width: 0; font-size: 18px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.dia-serie-ic { width: 18px; height: 18px; color: var(--text-2); }
 .dia-serie.is-aberta .dia-serie-n { background: var(--accent); color: var(--on-accent); box-shadow: none; }
-.dia-serie.is-aberta .dia-serie-ic { color: var(--accent); }
+.dia-serie.is-aberta .dia-serie-val { color: var(--accent); font-weight: 700; }
 .dia-serie-edit { display: flex; align-items: center; gap: 10px; padding: 2px 0 14px; }
 .dia-serie-edit .roletas { flex: 1; min-width: 0; }
 .dia-serie-edit .roleta { --roleta-h: 132px; background: var(--surface); box-shadow: var(--borda); }
 .dia-serie-edit .roleta-faixa { background: var(--surface-2); box-shadow: none; }
-.dia-serie-lixo {
-  width: 48px; height: 48px; flex-shrink: 0; border-radius: 50%;
-  background: rgba(226, 59, 68, 0.12); color: var(--danger);
+.dia-ex-head .dia-lixo { background: rgba(226, 59, 68, 0.1); width: 40px; height: 40px; margin: 2px 2px 2px 0; }
+/* Lixeira ao lado de cada série e de cada exercício: um toque tira (só vale ao salvar) */
+.dia-lixo {
+  width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%;
+  color: var(--danger);
   display: grid; place-items: center;
 }
+.dia-lixo svg { width: 20px; height: 20px; }
+.dia-lixo:active { background: rgba(226, 59, 68, 0.12); }
+.btn-remover-dia {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  height: 54px; border-radius: 999px; flex-shrink: 0;
+  background: rgba(226, 59, 68, 0.1);
+}
+.btn-remover-dia svg { width: 20px; height: 20px; }
+
+/* Linha do tempo: dica de que segurar um treino abre a edição */
+.hist-dica {
+  margin: 4px 0 6px; padding: 8px 14px 8px 8px; border-radius: 999px;
+  width: fit-content; max-width: 100%;
+  display: flex; align-items: center; gap: 10px;
+  background: var(--accent-bg); color: var(--text);
+  font-size: 15px; font-weight: 500;
+}
+.hist-dica-ic { width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); }
+.hist-dica-ic svg { width: 18px; height: 18px; stroke-width: 2.4; }
+.hist-dica-ic svg { stroke-width: 2.2; animation: dica-pressao 2s var(--ease-out) infinite; }
+@keyframes dica-pressao { 0%, 55%, 100% { transform: scale(1); } 25% { transform: scale(0.82); } }
+@media (prefers-reduced-motion: reduce) { .hist-dica-ic svg { animation: none; } }
 
 /* ---------- Treino em andamento: cápsula com cronômetro e volume ----------
    Nas abas, acima da barra de baixo; dentro do treino, no lugar do título. */
@@ -1093,4 +1117,88 @@ body.sem-conta .view, body.sem-conta .tabbar, body.sem-conta .ao-vivo { display:
 @media (prefers-reduced-motion: reduce) {
   .conta-avatar.is-grande { animation: none; }
   .conta-linha.is-carregando .conta-linha-fim::after { animation-duration: 1.6s; }
+}
+
+/* ---------- Última vez (tela do exercício): comparar ao vivo, série a série ---------- */
+.ultima { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+.ultima-tit { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ultima-tit svg { width: 18px; height: 18px; color: var(--cor, var(--accent)); }
+.ultima-data { font-weight: 400; color: var(--text-2); white-space: nowrap; }
+.ultima-vol { font-size: 15px; color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ultima-vol b { font-size: 17px; font-weight: 700; color: var(--text); }
+.ultima-vol.is-bateu b { color: var(--ok); }
+.ultima-barra { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.ultima-barra i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--cor, var(--accent)); transition: width 420ms var(--ease-out), background-color 200ms ease; }
+.ultima-barra i.is-bateu { background: var(--ok); }
+.ultima-chips { padding-top: 4px; }
+.ultima-chip { background: var(--surface-2); box-shadow: none; color: var(--text-2); transition: background-color 200ms ease, box-shadow 200ms ease; }
+.ultima-chip .chip-n { color: var(--text-2); }
+.ultima-chip.is-alvo { background: var(--surface); color: var(--text); box-shadow: inset 0 0 0 2px var(--cor, var(--accent)); }
+.ultima-chip.is-feita { color: var(--text); }
+.ultima-chip.is-up { background: var(--ok-bg); }
+.ultima-chip.is-down { background: rgba(226, 59, 68, 0.12); }
+.ultima-cmp { font-size: 13px; font-weight: 700; }
+.ultima-chip.is-up .ultima-cmp { color: var(--ok); }
+.ultima-chip.is-down .ultima-cmp { color: var(--danger); }
+.ultima-chip.is-eq .ultima-cmp { color: var(--text-2); }
+.ultima-chip { height: 36px; padding: 0 12px; gap: 6px; }
+@media (max-height: 760px) {
+  .view:has(.ultima:not([hidden])) .ex-head { --anel: clamp(92px, 15dvh, 140px); }
+}
+@media (max-height: 700px) {
+  .ultima { gap: 2px; }
+  .ultima .section-head { min-height: 30px; }
+  .ultima-barra { display: none; }
+  .ultima-chip { height: 34px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ultima-barra i { transition: none; }
+}
+
+/* ---------- Gráficos: barras de volume que deslizam, uma por treino feito ---------- */
+.vb-card { overflow: hidden; }
+.vb-nome { margin: 2px 0 0; display: flex; align-items: center; gap: 10px; }
+.vb-nome strong { font-size: 18px; font-weight: 700; }
+.vb-badge { width: 34px; height: 34px; border-radius: 11px; }
+.vb-treinos button { font-size: 16px !important; font-weight: 700 !important; }
+.vb-treinos button[aria-pressed="true"] { background: var(--cor) !important; color: #FFFFFF !important; }
+.vb-treinos button:disabled { opacity: 0.35; }
+.vb-leitura span { font-size: 15px !important; color: var(--text-2) !important; }
+.vb-trilho {
+  display: flex; align-items: stretch; gap: 6px;
+  margin: 4px -16px 0; padding: 0 16px 2px;
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+  scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch;
+}
+.vb-trilho::-webkit-scrollbar { display: none; }
+.vb-trilho.tem-antes { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 56px); mask-image: linear-gradient(90deg, transparent 0, #000 56px); }
+.vb-trilho.tem-depois { -webkit-mask-image: linear-gradient(270deg, transparent 0, #000 56px); mask-image: linear-gradient(270deg, transparent 0, #000 56px); }
+.vb-trilho.tem-antes.tem-depois { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 56px, #000 calc(100% - 56px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 56px, #000 calc(100% - 56px), transparent 100%); }
+.vb-col {
+  flex: 0 0 56px; scroll-snap-align: end;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 4px 0 6px; border-radius: 14px;
+  transition: background-color 160ms ease;
+}
+.vb-col:active { transform: none; }
+.vb-col.is-sel { background: var(--surface-2); }
+.vb-pct { min-height: 18px; font-size: 13px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.vb-pct.is-up { color: var(--ok); }
+.vb-pct.is-down { color: var(--danger); }
+.vb-area { width: 100%; height: 150px; padding-top: 18px; display: flex; align-items: flex-end; justify-content: center; }
+.vb-barra {
+  position: relative; width: 30px; border-radius: 8px 8px 4px 4px;
+  background: var(--cor, var(--accent)); opacity: 0.55;
+  transform-origin: bottom; animation: vb-sobe 420ms var(--ease-out) both;
+  transition: opacity 160ms ease;
+}
+.vb-col.is-sel .vb-barra { opacity: 1; }
+@keyframes vb-sobe { from { transform: scaleY(0); } }
+.vb-pr { position: absolute; top: -20px; left: 50%; transform: translateX(-50%); font-size: 14px; color: var(--accent); line-height: 1; }
+.vb-data { display: flex; flex-direction: column; align-items: center; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.vb-data b { font-size: 14px; font-weight: 700; }
+.vb-data span { font-size: 13px; color: var(--text-2); }
+.vb-semana { flex: 0 0 1px; margin: 26px 2px 40px; background: var(--line); }
+@media (prefers-reduced-motion: reduce) {
+  .vb-barra { animation: none; }
 }
