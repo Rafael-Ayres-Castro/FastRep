@@ -178,13 +178,11 @@
     <div class="sr-only" id="anuncio" role="status" aria-live="polite"></div>
   </main>
 
-  <!-- ============ TELA 4: HISTÓRICO ============ -->
+  <!-- ============ TELA 4: LINHA DO TEMPO ============ -->
   <main id="view-historico" class="view view-historico" data-view="historico" hidden>
     <header class="topbar">
-      <button type="button" class="pill-back" data-back aria-label="Voltar">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
-      </button>
-      <h1 class="topbar-title">Histórico</h1>
+      <span aria-hidden="true"></span>
+      <h1 class="topbar-title"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="12" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v3M6 14v3M11 5h9M11 12h6M11 19h8"/></svg><span>Linha do tempo</span></h1>
       <div class="sync" role="status" aria-live="polite"></div>
     </header>
 
@@ -211,10 +209,8 @@
   <!-- ============ TELA 5: GRÁFICOS ============ -->
   <main id="view-graficos" class="view view-historico" data-view="graficos" hidden>
     <header class="topbar">
-      <button type="button" class="pill-back" data-back aria-label="Voltar">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
-      </button>
-      <h1 class="topbar-title">Gráficos</h1>
+      <span aria-hidden="true"></span>
+      <h1 class="topbar-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg><span>Gráficos</span></h1>
       <div class="sync" role="status" aria-live="polite"></div>
     </header>
 
@@ -240,8 +236,8 @@
       <span>Início</span>
     </button>
     <button type="button" class="tab" data-aba="historico">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
-      <span>Histórico</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="12" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v3M6 14v3M11 5h9M11 12h6M11 19h8"/></svg>
+      <span>Linha do tempo</span>
     </button>
     <button type="button" class="tab" data-aba="graficos">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg>

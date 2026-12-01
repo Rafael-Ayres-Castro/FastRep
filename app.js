@@ -721,7 +721,7 @@ function criarPainelSemana(desl) {
   const plot = painel.querySelector('.grafico-plot');
   const rotulos = painel.querySelector('.grafico-dias');
   plot.setAttribute('role', 'group');
-  plot.setAttribute('aria-label', 'Volume (repetições × kg) de cada dia da semana. Toque em um dia para ver o histórico dele; deslize para trocar de semana.');
+  plot.setAttribute('aria-label', 'Volume (repetições × kg) de cada dia da semana. Toque em um dia para vê-lo na linha do tempo; deslize para trocar de semana.');
 
   for (let v = 0; v <= topo; v += passo) {
     const linha = document.createElement('span');
@@ -1032,7 +1032,7 @@ function ligarLongPress(el, acao) {
 }
 
 function removerExercicioDoDia(nome) {
-  if (!confirm(`Remover "${nome}" do ${NOMES_TREINO[estado.dia]}?\nAs séries já registradas continuam no histórico.`)) return;
+  if (!confirm(`Remover "${nome}" do ${NOMES_TREINO[estado.dia]}?\nAs séries já registradas continuam na linha do tempo.`)) return;
   exerciciosPorDia[estado.dia] = exerciciosPorDia[estado.dia].filter((n) => n !== nome);
   gravarExercicios();
   store.gravar(CHAVES.removidos, [...store.ler(CHAVES.removidos, []), `${estado.dia}|${nome.toLowerCase()}`]);
@@ -1493,7 +1493,7 @@ function ligarControlesExercicio() {
 
 
 /* =====================================================================
-   4e. TELA HISTÓRICO
+   4e. TELA LINHA DO TEMPO
    ===================================================================== */
 
 /* Porcentagem de diferença entre o volume de um dia e o da vez anterior. Recebe as séries,
@@ -1555,13 +1555,6 @@ function criarHistEx(nome, volTxt, tag) {
   if (tag) vol.appendChild(tag);
   if (!vol.childElementCount) vol.remove();
   return ex;
-}
-
-function fmtDuracao(series) {
-  const tempos = series.map((s) => new Date(s.criado_em).getTime());
-  const min = Math.round((Math.max(...tempos) - Math.min(...tempos)) / 60000);
-  if (min < 1) return '';
-  return min < 60 ? `${min} min` : `${Math.floor(min / 60)}h${pad2(min % 60)}`;
 }
 
 const volumeDe = (series) => series.reduce((t, s) => t + (s.carga_kg == null ? 0 : s.repeticoes * s.carga_kg), 0);
@@ -1696,9 +1689,6 @@ function renderHistorico() {
 
     porDia.forEach((porEx, dia) => {
       const doTreino = [...porEx.values()].flat();
-      const meta = [`${doTreino.length} ${doTreino.length === 1 ? 'série' : 'séries'}`];
-      const duracao = fmtDuracao(doTreino);
-      if (duracao) meta.push(duracao);
       const volume = volumeDe(doTreino);
 
       const chave = `${k}|${dia}`;
@@ -1708,7 +1698,7 @@ function renderHistorico() {
       grupo.innerHTML = `
         <button type="button" class="hist-group-head">
           <span class="hist-badge" aria-hidden="true"></span>
-          <span class="hist-group-title"><strong></strong><span></span></span>
+          <span class="hist-group-title"><strong></strong></span>
           <span class="hist-vol"></span>
           <svg class="hist-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
         </button>
@@ -1717,7 +1707,6 @@ function renderHistorico() {
       const corpo = grupo.querySelector('.hist-group-body');
       grupo.querySelector('.hist-badge').dataset.dia = dia;
       grupo.querySelector('strong').textContent = NOMES_TREINO[dia];
-      grupo.querySelector('.hist-group-title span').textContent = meta.map((m) => m.replace(/ /g, '\u00a0')).join(' · ');
       const volEl = grupo.querySelector('.hist-vol');
       if (volume) {
         volEl.insertAdjacentHTML('beforeend', '<b></b>');
