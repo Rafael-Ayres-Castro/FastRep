@@ -11,7 +11,7 @@
   --accent: #F9D55B;
   --on-accent: #181818;
   --orange: #F57E20;
-  --green: #3D9B35;
+  --teal: #0E9AA7;
   --red: #EF4149;
   --blue: #5B63EE;
 
@@ -48,9 +48,9 @@
   --r-sm: 14px;
 }
 
-/* A cor e o ícone de cada treino: A laranja, B verde, C vermelho, D azul. */
+/* A cor e o ícone de cada treino: A laranja, B turquesa, C vermelho, D azul. */
 [data-dia="A"] { --cor: var(--orange); --ic: url("icons/treino-a.svg"); }
-[data-dia="B"] { --cor: var(--green); --ic: url("icons/treino-b.svg"); }
+[data-dia="B"] { --cor: var(--teal); --ic: url("icons/treino-b.svg"); }
 [data-dia="C"] { --cor: var(--red); --ic: url("icons/treino-c.svg"); }
 [data-dia="D"] { --cor: var(--blue); --ic: url("icons/treino-d.svg"); }
 
