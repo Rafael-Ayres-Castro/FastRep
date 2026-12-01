@@ -926,8 +926,10 @@ body.treino-ativo .hist-scroll { padding-bottom: calc(var(--tab-base) + var(--ta
 
 /* ---------- LOGIN ----------
    Ilustração no alto sobre um fundo laranja bem claro com pontinhos; o formulário embaixo. */
+/* Uma tela comum, no fluxo da página como as outras (sem camada fixa por cima): no
+   iPhone, campos dentro de camadas fixas com o resto da página bloqueado não digitavam. */
 .login {
-  position: fixed; inset: 0; z-index: 30;
+  position: relative; height: 100vh; height: 100dvh;
   overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
   background: var(--bg);
   display: flex; flex-direction: column;
@@ -1001,7 +1003,9 @@ body.treino-ativo .hist-scroll { padding-bottom: calc(var(--tab-base) + var(--ta
 .login-btn:disabled { opacity: 0.7; }
 .login-troca { margin: auto 0 0; padding-top: 12px; text-align: center; font-size: 16px; color: var(--text-2); }
 .login-troca button { height: 44px; padding: 0 4px; font-weight: 700; color: var(--text); }
-body.sem-conta .tabbar, body.sem-conta .ao-vivo { visibility: hidden; }
+body.sem-conta .view, body.sem-conta .tabbar, body.sem-conta .ao-vivo { display: none !important; }
+/* Só na saída, depois de entrar: fica por cima enquanto some, com o app já embaixo. */
+.login.is-saindo { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
 
 @media (max-height: 700px) {
   .login-hero { height: 190px; }

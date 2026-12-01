@@ -397,6 +397,15 @@ let exerciciosPorDia = Object.assign({ A: [], B: [], C: [], D: [] }, store.ler(C
 
 const $ = (sel) => document.querySelector(sel);
 
+/* Esconde um pedaço da tela do leitor de tela sem usar "inert": no Safari do iPhone, com
+   "inert" em algum lugar da página, os campos de texto paravam de aceitar digitação.
+   Os toques nas telas de trás já são barrados pelo fundo do sheet ou pela tela de login. */
+function ocultar(el, sim) {
+  if (!el) return;
+  if (sim) el.setAttribute('aria-hidden', 'true');
+  else el.removeAttribute('aria-hidden');
+}
+
 function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID();
   const b = crypto.getRandomValues(new Uint8Array(16));
@@ -840,14 +849,14 @@ function ligarDeslizeSemana(box) {
       const ant = criarPainelSemana(desl - 1);
       ant.classList.add('is-vizinho');
       ant.style.transform = `translateX(${-(largura + GRAF_VAO)}px)`;
-      ant.inert = true;
+      ocultar(ant, true);
       trilho.appendChild(ant);
     }
     if (desl < 0) {
       const prox = criarPainelSemana(desl + 1);
       prox.classList.add('is-vizinho');
       prox.style.transform = `translateX(${largura + GRAF_VAO}px)`;
-      prox.inert = true;
+      ocultar(prox, true);
       trilho.appendChild(prox);
     }
   };
@@ -1169,9 +1178,9 @@ function mostrarSheet(sheet = $('#sheet-novo')) {
   sheet.classList.add('is-open');
   fundo.classList.add('is-open');
   document.body.classList.add('sheet-aberto');
-  document.querySelectorAll('.view').forEach((v) => { v.inert = true; });
-  $('#tabbar').inert = true;
-  $('#ao-vivo').inert = true;
+  document.querySelectorAll('.view').forEach((v) => { ocultar(v, true); });
+  ocultar($('#tabbar'), true);
+  ocultar($('#ao-vivo'), true);
   ajustarSheetAoTeclado();
 }
 
@@ -1186,9 +1195,9 @@ function fecharSheet() {
   sheet.style.transform = '';
   fundo.style.opacity = '';
   document.body.classList.remove('sheet-aberto');
-  document.querySelectorAll('.view').forEach((v) => { v.inert = false; });
-  $('#tabbar').inert = !ABAS.has(estado.tela);
-  $('#ao-vivo').inert = false;
+  document.querySelectorAll('.view').forEach((v) => { ocultar(v, false); });
+  ocultar($('#tabbar'), !ABAS.has(estado.tela));
+  ocultar($('#ao-vivo'), false);
   clearTimeout(timerSheet);
   timerSheet = setTimeout(() => {
     fundo.hidden = true;
@@ -2680,9 +2689,9 @@ function limparDadosLocais() {
 }
 
 function bloquearApp(bloquear) {
-  document.querySelectorAll('.view').forEach((v) => { v.inert = bloquear; });
-  $('#tabbar').inert = bloquear || !ABAS.has(estado.tela);
-  $('#ao-vivo').inert = bloquear;
+  document.querySelectorAll('.view').forEach((v) => { ocultar(v, bloquear); });
+  ocultar($('#tabbar'), bloquear || !ABAS.has(estado.tela));
+  ocultar($('#ao-vivo'), bloquear);
 }
 
 function abrirLogin() {
@@ -2713,10 +2722,13 @@ function entrarNoApp(session) {
   const tela = $('#tela-login');
   if (!tela.hidden) {
     if (document.activeElement && tela.contains(document.activeElement)) document.activeElement.blur();
-    const sair = () => { tela.hidden = true; document.body.classList.remove('sem-conta'); };
+    const sair = () => { tela.hidden = true; tela.classList.remove('is-saindo'); };
+    tela.classList.add('is-saindo');
+    document.body.classList.remove('sem-conta');
+    bloquearApp(false);
+    mostrar(estado.tela, { animar: false });   // a tela de baixo volta a ter tamanho: redesenha
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) sair();
     else tela.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(1.02)' }], { duration: 220, easing: 'ease-out' }).finished.then(sair).catch(sair);
-    bloquearApp(false);
     $('#login-senha').value = '';
     $('#login-conf').value = '';
   }
@@ -2805,7 +2817,7 @@ function mostrar(tela, { animar = true } = {}) {
     }
     animacoes.forEach((a) => a.cancel());
     v.classList.remove('is-leaving', 'is-topo');
-    v.inert = false;
+    ocultar(v, false);
     v.hidden = v !== entrando && v !== saindo;
   });
 
@@ -2822,7 +2834,7 @@ function mostrar(tela, { animar = true } = {}) {
 
   const tabbar = $('#tabbar');
   tabbar.classList.toggle('is-off', !ABAS.has(tela));
-  tabbar.inert = !ABAS.has(tela);
+  ocultar(tabbar, !ABAS.has(tela));
   tabbar.querySelectorAll('.tab').forEach((b) => {
     if (b.dataset.aba === tela) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
@@ -2848,7 +2860,7 @@ function animarTroca(saindo, entrando, voltando, posicoes) {
 
   saindo.classList.add('is-leaving');
   saindo.classList.toggle('is-topo', voltando);
-  saindo.inert = true;
+  ocultar(saindo, true);
 
   const reduzido = matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (reduzido) {
@@ -2863,7 +2875,7 @@ function animarTroca(saindo, entrando, voltando, posicoes) {
   saindo.animate([inicio, fim], opcoes).finished.then(() => {
     saindo.hidden = true;
     saindo.classList.remove('is-leaving', 'is-topo');
-    saindo.inert = false;
+    ocultar(saindo, false);
   }).catch(() => { /* interrompida por outra troca de tela */ });
 }
 
