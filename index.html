@@ -47,7 +47,10 @@
           <span class="eyebrow-date" id="hoje-label"></span>
         </span>
       </div>
-      <div class="sync" role="status" aria-live="polite"></div>
+      <div class="home-acoes">
+        <div class="sync" role="status" aria-live="polite"></div>
+        <button type="button" class="conta-btn" id="conta-btn" aria-label="Sua conta"></button>
+      </div>
     </header>
 
     <section class="grafico" id="semana-grafico"></section>
@@ -221,6 +224,67 @@
       <span>Gráficos</span>
     </button>
   </nav>
+
+  <!-- ============ LOGIN: cada conta com os seus treinos ============ -->
+  <section class="login" id="tela-login" aria-labelledby="login-titulo" hidden>
+    <div class="login-hero" aria-hidden="true">
+      <div class="login-marca">
+        <img src="icons/icon.svg" alt="">
+        <span>FastRep</span>
+      </div>
+      <svg class="login-arte" viewBox="0 0 200 200">
+        <g transform="rotate(-20 100 100)">
+          <g stroke="#16181D" stroke-width="7" stroke-linecap="round"><line x1="14" y1="84" x2="42" y2="84"/><line x1="22" y1="100" x2="44" y2="100"/><line x1="30" y1="116" x2="46" y2="116"/></g>
+          <g fill="#F26B1D"><rect x="58" y="62" width="20" height="76" rx="9"/><rect x="78" y="76" width="15" height="48" rx="6"/><rect x="91" y="93" width="56" height="14" rx="4"/><rect x="145" y="76" width="15" height="48" rx="6"/><rect x="160" y="62" width="20" height="76" rx="9"/></g>
+          <g fill="#FFFFFF" opacity="0.35"><rect x="62" y="68" width="5" height="40" rx="2.5"/><rect x="164" y="68" width="5" height="40" rx="2.5"/></g>
+        </g>
+      </svg>
+    </div>
+
+    <form class="login-form" id="login-form" novalidate>
+      <div class="login-cab" id="login-cab">
+        <h1 class="login-titulo" id="login-titulo">Entrar</h1>
+        <p class="login-sub" id="login-sub">Que bom te ver! Entre na sua conta</p>
+      </div>
+
+      <div class="login-campo">
+        <label class="login-rot" for="login-email">Email</label>
+        <div class="login-input">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></svg>
+          <input id="login-email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="Seu email" enterkeyhint="next">
+        </div>
+      </div>
+
+      <div class="login-campo">
+        <label class="login-rot" for="login-senha">Senha</label>
+        <div class="login-input">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+          <input id="login-senha" type="password" autocomplete="current-password" placeholder="Sua senha" enterkeyhint="go">
+          <button type="button" class="login-olho" id="login-olho" aria-label="Mostrar senha" aria-pressed="false">
+            <svg class="olho-aberto" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg class="olho-fechado" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="login-campo" id="login-campo-conf" hidden>
+        <label class="login-rot" for="login-conf">Confirmar senha</label>
+        <div class="login-input">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+          <input id="login-conf" type="password" autocomplete="new-password" placeholder="Repita a senha" enterkeyhint="go">
+        </div>
+      </div>
+
+      <p class="login-aviso" id="login-aviso" role="alert" hidden></p>
+
+      <button type="submit" class="login-btn" id="login-btn">Entrar</button>
+
+      <p class="login-troca">
+        <span id="login-troca-txt">Não tem conta?</span>
+        <button type="button" id="login-troca">Criar conta</button>
+      </p>
+    </form>
+  </section>
 
   <!-- ============ TREINO EM ANDAMENTO: cronômetro e volume ============ -->
   <button type="button" class="ao-vivo" id="ao-vivo" hidden>

@@ -41,6 +41,7 @@ const CHAVES = {
   migrados:   'serie.exercicios_migrados', // este aparelho já enviou sua lista à tabela "exercicios"
   removidos:  'serie.exercicios_removidos', // ['A|supino reto'] não voltam ao baixar do servidor
   ativo:      'serie.treino_ativo',        // { dia: 'A', inicio: ISO } do treino em andamento
+  usuario:    'serie.usuario',             // id da conta dona dos dados guardados neste aparelho
 };
 
 const store = {
@@ -115,8 +116,13 @@ async function buscarExercicios() {
   return data;
 }
 
+/* O dono (user_id) é preenchido pelo próprio banco com a conta logada. Enquanto o banco
+   ainda não tem a coluna do dono, o nome sozinho continua sendo a chave. */
 async function salvarExercicio(linha) {
-  const { error } = await sb.from('exercicios').upsert(linha, { onConflict: 'nome' });
+  let { error } = await sb.from('exercicios').upsert(linha, { onConflict: 'user_id,nome' });
+  if (error && (error.code === '42P10' || error.code === '42703')) {
+    ({ error } = await sb.from('exercicios').upsert(linha, { onConflict: 'nome' }));
+  }
   if (error && !tabelaAusente(error)) throw error;
 }
 
@@ -127,6 +133,7 @@ async function salvarExercicio(linha) {
    enfileira o envio. A fila é processada quando há conexão.
    ===================================================================== */
 
+let usuario = null;   // conta logada (sb.auth); sem ela nada vai nem vem do servidor
 let cache = store.ler(CHAVES.cache, []);
 let fila = store.ler(CHAVES.fila, []);
 let sincronizando = false;
@@ -182,7 +189,7 @@ function idsPendentes() {
 }
 
 async function processarFila() {
-  if (sincronizando) return;
+  if (sincronizando || !usuario) return;
   if (!navigator.onLine) { atualizarSync(); return; }
   if (!fila.length) { erroSync = false; atualizarSync(); return; }
 
@@ -217,7 +224,7 @@ async function processarFila() {
    o aparelho registrou já foi enviado, então o servidor é a fonte da verdade: séries
    apagadas lá também somem daqui. */
 async function baixarDoServidor() {
-  if (!navigator.onLine || fila.length) return;
+  if (!navigator.onLine || fila.length || !usuario) return;
   const revisao = revisaoFila;
   let doServidor;
   let exercicios;
@@ -2565,6 +2572,208 @@ function renderGraficos() {
 
 
 /* =====================================================================
+   4g. LOGIN
+   Email e senha pelo Supabase Auth. Cada conta só enxerga as próprias linhas (RLS no
+   banco). A sessão fica guardada no aparelho, então o app abre direto e funciona offline.
+   ===================================================================== */
+
+let modoLogin = 'entrar';
+
+/* Há uma sessão guardada? Lido na hora, para o app não piscar a tela de login à toa. */
+function temSessaoGuardada() {
+  try { return Object.keys(localStorage).some((k) => /^sb-.+-auth-token$/.test(k)); } catch (e) { return false; }
+}
+
+function trocarModoLogin(modo, { animar = true } = {}) {
+  modoLogin = modo;
+  const criar = modo === 'criar';
+  $('#login-titulo').textContent = criar ? 'Criar conta' : 'Entrar';
+  $('#login-sub').textContent = criar ? 'Crie sua conta para guardar seus treinos' : 'Que bom te ver! Entre na sua conta';
+  $('#login-btn').textContent = criar ? 'Criar conta' : 'Entrar';
+  $('#login-troca-txt').textContent = criar ? 'Já tem conta?' : 'Não tem conta?';
+  $('#login-troca').textContent = criar ? 'Entrar' : 'Criar conta';
+  $('#login-senha').autocomplete = criar ? 'new-password' : 'current-password';
+  $('#login-senha').placeholder = criar ? 'Mínimo de 6 caracteres' : 'Sua senha';
+  $('#login-campo-conf').hidden = !criar;
+  $('#login-conf').value = '';
+  avisoLogin(null);
+  if (animar && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    [$('#login-cab'), $('#login-campo-conf')].forEach((el) => {
+      if (!el.hidden) el.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+    });
+  }
+}
+
+function avisoLogin(texto, tipo = 'erro') {
+  const el = $('#login-aviso');
+  el.hidden = !texto;
+  el.textContent = texto || '';
+  el.classList.toggle('is-ok', tipo === 'ok');
+}
+
+function mensagemErroAuth(err) {
+  const m = String((err && err.message) || '').toLowerCase();
+  if (!navigator.onLine || m.includes('fetch') || m.includes('network')) return 'Sem conexão. Tente de novo quando estiver online.';
+  if (m.includes('invalid login')) return 'Email ou senha incorretos.';
+  if (m.includes('already registered') || m.includes('already been registered')) return 'Esse email já tem conta. Entre com ele.';
+  if (m.includes('not confirmed')) return 'Confirme seu email pelo link que enviamos e depois entre.';
+  if (m.includes('password') && (m.includes('6') || m.includes('short') || m.includes('weak'))) return 'A senha precisa de pelo menos 6 caracteres.';
+  if (m.includes('email') && (m.includes('invalid') || m.includes('valid'))) return 'Esse email não parece válido.';
+  if (m.includes('rate') || m.includes('too many')) return 'Muitas tentativas. Espere um pouco e tente de novo.';
+  return 'Não deu certo. Tente de novo.';
+}
+
+async function enviarLogin(e) {
+  e.preventDefault();
+  const email = $('#login-email').value.trim().toLowerCase();
+  const senha = $('#login-senha').value;
+  const marcar = (sel) => { $(sel).closest('.login-input').classList.add('is-invalid'); $(sel).focus(); };
+  document.querySelectorAll('.login-input.is-invalid').forEach((x) => x.classList.remove('is-invalid'));
+  if (!/^\S+@\S+\.\S+$/.test(email)) { avisoLogin('Digite um email válido.'); marcar('#login-email'); return; }
+  if (senha.length < 6) { avisoLogin('A senha precisa de pelo menos 6 caracteres.'); marcar('#login-senha'); return; }
+  if (modoLogin === 'criar' && $('#login-conf').value !== senha) { avisoLogin('As senhas não são iguais.'); marcar('#login-conf'); return; }
+
+  const btn = $('#login-btn');
+  btn.disabled = true;
+  btn.textContent = modoLogin === 'criar' ? 'Criando…' : 'Entrando…';
+  avisoLogin(null);
+  try {
+    if (modoLogin === 'criar') {
+      const { data, error } = await sb.auth.signUp({
+        email, password: senha,
+        options: { emailRedirectTo: location.origin + location.pathname },
+      });
+      if (error) throw error;
+      if (!data.session) {
+        // Projeto com confirmação de email: a conta só entra depois do link.
+        trocarModoLogin('entrar', { animar: false });
+        $('#login-email').value = email;
+        avisoLogin(`Enviamos um link para ${email}. Abra o link e depois entre aqui.`, 'ok');
+        return;
+      }
+      entrarNoApp(data.session);
+    } else {
+      const { data, error } = await sb.auth.signInWithPassword({ email, password: senha });
+      if (error) throw error;
+      entrarNoApp(data.session);
+    }
+  } catch (err) {
+    console.warn('Login falhou', err);
+    avisoLogin(mensagemErroAuth(err));
+    vibrar(20);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = modoLogin === 'criar' ? 'Criar conta' : 'Entrar';
+  }
+}
+
+/* Tudo que este aparelho guardou de uma conta sai antes de outra conta entrar. */
+function limparDadosLocais() {
+  ['cache', 'fila', 'exercicios', 'padroes', 'migrados', 'removidos', 'ativo'].forEach((k) => {
+    try { localStorage.removeItem(CHAVES[k]); } catch (e) { /* sem armazenamento */ }
+  });
+  cache = [];
+  fila = [];
+  exerciciosPorDia = { A: [], B: [], C: [], D: [] };
+}
+
+function bloquearApp(bloquear) {
+  document.querySelectorAll('.view').forEach((v) => { v.inert = bloquear; });
+  $('#tabbar').inert = bloquear || !ABAS.has(estado.tela);
+  $('#ao-vivo').inert = bloquear;
+}
+
+function abrirLogin() {
+  usuario = null;
+  if (sheetAberto) fecharSheet();
+  const tela = $('#tela-login');
+  if (!tela.hidden) return;
+  trocarModoLogin('entrar', { animar: false });
+  $('#login-senha').value = '';
+  tela.hidden = false;
+  tela.scrollTop = 0;
+  bloquearApp(true);
+  document.body.classList.add('sem-conta');
+}
+
+/* Primeira vez com conta neste aparelho: o que já estava guardado (de antes do login)
+   fica com ela e sobe para o servidor. Se outra conta usava o aparelho, começa do zero. */
+function entrarNoApp(session) {
+  if (!session) return;
+  const mesmo = usuario && usuario.id === session.user.id;
+  usuario = session.user;
+  if (mesmo && $('#tela-login').hidden) return;
+  const anterior = store.ler(CHAVES.usuario, null);
+  if (anterior && anterior !== usuario.id) limparDadosLocais();
+  store.gravar(CHAVES.usuario, usuario.id);
+  renderConta();
+
+  const tela = $('#tela-login');
+  if (!tela.hidden) {
+    if (document.activeElement && tela.contains(document.activeElement)) document.activeElement.blur();
+    const sair = () => { tela.hidden = true; document.body.classList.remove('sem-conta'); };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) sair();
+    else tela.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(1.02)' }], { duration: 220, easing: 'ease-out' }).finished.then(sair).catch(sair);
+    bloquearApp(false);
+    $('#login-senha').value = '';
+    $('#login-conf').value = '';
+  }
+  atualizarTelaComDados();
+  sincronizar();
+}
+
+function renderConta() {
+  const btn = $('#conta-btn');
+  if (!usuario) { btn.textContent = ''; return; }
+  btn.textContent = (usuario.email || '?').charAt(0).toUpperCase();
+  btn.setAttribute('aria-label', `Conta ${usuario.email}. Tocar para sair`);
+}
+
+async function sairDaConta() {
+  if (!usuario) return;
+  const n = fila.length;
+  const aviso = n
+    ? `Sair da conta ${usuario.email}?\n${n} ${n === 1 ? 'registro ainda não foi enviado' : 'registros ainda não foram enviados'} e ${n === 1 ? 'vai se perder' : 'vão se perder'} neste aparelho.`
+    : `Sair da conta ${usuario.email}?`;
+  if (!confirm(aviso)) return;
+  try { await sb.auth.signOut({ scope: 'local' }); } catch (e) { /* sem conexão: sai só daqui */ }
+  limparDadosLocais();
+  store.gravar(CHAVES.usuario, null);
+  atualizarTelaComDados();
+  abrirLogin();
+}
+
+function ligarLogin() {
+  $('#login-form').addEventListener('submit', enviarLogin);
+  $('#login-troca').addEventListener('click', () => { vibrar(5); trocarModoLogin(modoLogin === 'entrar' ? 'criar' : 'entrar'); });
+  $('#login-email').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#login-senha').focus(); } });
+  $('#login-olho').addEventListener('click', () => {
+    const senha = $('#login-senha');
+    const ver = senha.type === 'password';
+    // Trocar o tipo não tira o foco nem o teclado: o cursor continua no fim.
+    senha.type = ver ? 'text' : 'password';
+    $('#login-conf').type = senha.type;
+    $('#login-olho').setAttribute('aria-pressed', String(ver));
+    $('#login-olho').setAttribute('aria-label', ver ? 'Esconder senha' : 'Mostrar senha');
+  });
+  document.querySelectorAll('.login-input input').forEach((i) => i.addEventListener('input', () => {
+    i.closest('.login-input').classList.remove('is-invalid');
+  }));
+  $('#conta-btn').addEventListener('click', sairDaConta);
+
+  // O Supabase avisa quando a sessão começa (inclusive ao abrir o link de confirmação)
+  // e quando acaba. As chamadas ao banco saem do callback para não travar a sessão.
+  sb.auth.onAuthStateChange((evento, session) => {
+    setTimeout(() => {
+      if (session && (evento === 'INITIAL_SESSION' || evento === 'SIGNED_IN')) entrarNoApp(session);
+      else if (evento === 'TOKEN_REFRESHED' && session) usuario = session.user;
+      else if (evento === 'SIGNED_OUT' || (evento === 'INITIAL_SESSION' && !session)) abrirLogin();
+    }, 0);
+  });
+}
+
+
+/* =====================================================================
    5. NAVEGAÇÃO, EVENTOS GLOBAIS E SERVICE WORKER
    ===================================================================== */
 
@@ -2753,7 +2962,10 @@ function iniciar() {
 
   history.replaceState({ tela: 'inicio' }, '');
   mostrar('inicio');
-  sincronizar();
+  // Sem sessão guardada, o login já abre por cima; com sessão, o app abre direto
+  // e a sincronização começa quando o Supabase confirmar a conta.
+  if (!temSessaoGuardada()) abrirLogin();
+  ligarLogin();
 
   if ('serviceWorker' in navigator) {
     // Versão nova assumiu o controle: recarrega para usar o código novo (não na primeira instalação).

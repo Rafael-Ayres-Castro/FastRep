@@ -40,5 +40,9 @@ create table exercicios (
 );
 ```
 
+## Contas (login por email e senha)
+Cada conta só vê os próprios treinos: as duas tabelas têm a coluna `user_id` (preenchida pelo banco com `auth.uid()`) e RLS liberando só as linhas do dono. O script de migração está em [`supabase/contas.sql`](supabase/contas.sql): ele adiciona a coluna, passa os dados antigos para uma conta, troca a chave de `exercicios` para `(user_id, nome)` e cria as regras de acesso.
+
+No aparelho, os dados guardados são de uma conta só: entrar com outra conta, ou sair, limpa o que estava guardado.
+
 Ao alterar arquivos, aumente `VERSAO` em `sw.js` para o app atualizar no celular.
-# FastRep

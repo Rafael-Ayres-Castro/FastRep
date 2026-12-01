@@ -913,3 +913,101 @@ body.treino-ativo .hist-scroll { padding-bottom: calc(var(--tab-base) + var(--ta
   }
   .dia-btn[data-dia="A"], .hist-stat[data-dia="A"], .treino-icone[data-dia="A"], .hist-badge[data-dia="A"] { color: var(--on-accent); }
 }
+
+/* ---------- Conta (botão com a inicial, no início) ---------- */
+.home-acoes { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.conta-btn {
+  width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0;
+  background: var(--surface); box-shadow: var(--sombra);
+  display: grid; place-items: center;
+  font-size: 17px; font-weight: 700; color: var(--accent);
+}
+.conta-btn:empty { display: none; }
+
+/* ---------- LOGIN ----------
+   Ilustração no alto sobre um fundo laranja bem claro com pontinhos; o formulário embaixo. */
+.login {
+  position: fixed; inset: 0; z-index: 30;
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  background: var(--bg);
+  display: flex; flex-direction: column;
+}
+.login-hero {
+  position: relative; flex-shrink: 0;
+  height: clamp(220px, 38dvh, 340px);
+  padding: calc(var(--safe-top) + 14px) var(--pad) 0;
+  background:
+    radial-gradient(120% 80% at 75% 35%, rgba(242, 107, 29, 0.22), transparent 62%),
+    linear-gradient(180deg, #FFF1E6 0%, var(--bg) 100%);
+  overflow: hidden;
+}
+/* Pontilhado que some para baixo, como na referência */
+.login-hero::before {
+  content: ""; position: absolute; inset: 0;
+  background-image: radial-gradient(rgba(242, 107, 29, 0.22) 1.6px, transparent 1.8px);
+  background-size: 18px 18px;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, transparent 85%);
+          mask-image: linear-gradient(180deg, #000 0%, transparent 85%);
+}
+.login-marca { position: relative; display: flex; align-items: center; gap: 10px; }
+.login-marca img { width: 38px; height: 38px; border-radius: 10px; box-shadow: var(--sombra); }
+.login-marca span { font-size: 22px; font-weight: 700; color: var(--accent); letter-spacing: -0.01em; }
+.login-arte {
+  position: absolute; left: 50%; bottom: -6%; width: min(78%, 300px); height: auto;
+  transform: translateX(-50%);
+  stroke: none; overflow: visible;
+  filter: drop-shadow(0 18px 22px rgba(242, 107, 29, 0.28));
+  animation: login-arte 520ms var(--ease-out) both;
+}
+@keyframes login-arte { from { opacity: 0; transform: translateX(-50%) translateY(14px) scale(0.96); } }
+
+.login-form {
+  flex: 1; width: 100%; max-width: 480px; margin: 0 auto;
+  padding: 18px var(--pad) calc(var(--safe-bottom) + 20px);
+  display: flex; flex-direction: column; gap: 16px;
+}
+.login-cab { text-align: center; display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
+.login-titulo { margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+.login-sub { margin: 0; font-size: 16px; color: var(--text-2); }
+.login-campo { display: flex; flex-direction: column; gap: 8px; }
+.login-rot { font-size: 16px; font-weight: 500; }
+.login-input {
+  height: 56px; border-radius: 16px;
+  background: var(--surface); box-shadow: var(--borda);
+  display: flex; align-items: center; gap: 12px; padding: 0 6px 0 16px;
+  cursor: text;
+}
+.login-input:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+.login-input.is-invalid { box-shadow: inset 0 0 0 2px var(--danger); }
+.login-input > svg { width: 20px; height: 20px; color: var(--text-2); stroke-width: 1.8; }
+.login-input input {
+  flex: 1; min-width: 0; height: 100%; padding: 0;
+  border: 0; outline: none; background: none;
+  font-size: 17px;
+}
+.login-input input::placeholder { color: var(--placeholder); }
+.login-olho { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--text-2); flex-shrink: 0; }
+.login-olho svg { width: 20px; height: 20px; stroke-width: 1.8; }
+.login-olho .olho-fechado, .login-olho[aria-pressed="true"] .olho-aberto { display: none; }
+.login-olho[aria-pressed="true"] .olho-fechado { display: block; }
+.login-aviso { margin: -4px 0 0; font-size: 15px; font-weight: 500; color: var(--danger); text-align: center; }
+.login-aviso.is-ok { color: var(--ok); }
+.login-btn {
+  height: 58px; border-radius: 16px; margin-top: 6px; flex-shrink: 0;
+  background: var(--accent); color: var(--on-accent);
+  font-size: 17px; font-weight: 700;
+  box-shadow: 0 8px 20px rgba(242, 107, 29, 0.28);
+}
+.login-btn:disabled { opacity: 0.7; }
+.login-troca { margin: auto 0 0; padding-top: 12px; text-align: center; font-size: 16px; color: var(--text-2); }
+.login-troca button { height: 44px; padding: 0 4px; font-weight: 700; color: var(--text); }
+body.sem-conta .tabbar, body.sem-conta .ao-vivo { visibility: hidden; }
+
+@media (max-height: 700px) {
+  .login-hero { height: 190px; }
+  .login-form { gap: 12px; }
+  .login-titulo { font-size: 26px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-arte { animation: none; }
+}
