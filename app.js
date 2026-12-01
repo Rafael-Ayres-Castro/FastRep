@@ -42,6 +42,8 @@ const CHAVES = {
   removidos:  'serie.exercicios_removidos', // ['A|supino reto'] não voltam ao baixar do servidor
   ativo:      'serie.treino_ativo',        // { dia: 'A', inicio: ISO } do treino em andamento
   usuario:    'serie.usuario',             // id da conta dona dos dados guardados neste aparelho
+  contas:     'serie.contas',              // [{ id, email, sessao }] contas entradas neste aparelho, para trocar
+  dadosDe:    'serie.dados.',              // + id: os dados locais de uma conta enquanto outra está em uso
 };
 
 const store = {
@@ -140,6 +142,7 @@ let sincronizando = false;
 let erroSync = false;
 let retryTimer = null;
 let revisaoFila = 0;     // muda a cada alteração da fila; detecta mudanças durante um download
+let geracaoConta = 0;    // muda ao trocar de conta: o que estava a caminho da conta anterior é descartado
 
 function gravarCache() { store.gravar(CHAVES.cache, cache); }
 function gravarFila() { revisaoFila++; store.gravar(CHAVES.fila, fila); }
@@ -193,6 +196,7 @@ async function processarFila() {
   if (!navigator.onLine) { atualizarSync(); return; }
   if (!fila.length) { erroSync = false; atualizarSync(); return; }
 
+  const geracao = geracaoConta;
   sincronizando = true;
   atualizarSync();
   try {
@@ -202,17 +206,20 @@ async function processarFila() {
       else if (op.op === 'delete') await removerSerie(op.id);
       else if (op.op === 'rename') await renomearExercicioNoServidor(op.de, op.para);
       else if (op.op === 'exercicio') await salvarExercicio(op.linha);
+      if (geracao !== geracaoConta) break;   // trocou de conta: esta fila já é a da outra
       fila.shift();
       gravarFila();
     }
     erroSync = false;
   } catch (e) {
     console.warn('Sincronização falhou, tentando de novo em breve', e);
+    if (geracao !== geracaoConta) return;
     erroSync = true;
     clearTimeout(retryTimer);
     retryTimer = setTimeout(processarFila, 15000);
   } finally {
     sincronizando = false;
+    if (geracao !== geracaoConta) sincronizar();   // a conta nova ficou esperando
     atualizarSync();
     if (estado.tela === 'historico') renderHistorico();
     if (estado.tela === 'graficos') renderGraficos();
@@ -226,6 +233,7 @@ async function processarFila() {
 async function baixarDoServidor() {
   if (!navigator.onLine || fila.length || !usuario) return;
   const revisao = revisaoFila;
+  const geracao = geracaoConta;
   let doServidor;
   let exercicios;
   try {
@@ -235,7 +243,7 @@ async function baixarDoServidor() {
     console.warn('Não foi possível baixar as séries', e);
     return;
   }
-  if (fila.length || revisao !== revisaoFila) return;
+  if (fila.length || revisao !== revisaoFila || geracao !== geracaoConta) return;
 
   const antes = new Set(cache.map((s) => s.exercicio));
   cache = doServidor.map((s) => ({ ...s, criado_em: new Date(s.criado_em).toISOString() }));
@@ -2596,8 +2604,9 @@ function temSessaoGuardada() {
 function trocarModoLogin(modo, { animar = true } = {}) {
   modoLogin = modo;
   const criar = modo === 'criar';
-  $('#login-titulo').textContent = criar ? 'Criar conta' : 'Entrar';
-  $('#login-sub').textContent = criar ? 'Crie sua conta para guardar seus treinos' : 'Que bom te ver! Entre na sua conta';
+  $('#login-titulo').textContent = criar ? 'Criar conta' : (adicionandoConta ? 'Adicionar conta' : 'Entrar');
+  $('#login-sub').textContent = criar ? 'Crie sua conta para guardar seus treinos'
+    : (adicionandoConta ? 'Entre com outra conta' : 'Que bom te ver! Entre na sua conta');
   $('#login-btn').textContent = criar ? 'Criar conta' : 'Entrar';
   $('#login-troca-txt').textContent = criar ? 'Já tem conta?' : 'Não tem conta?';
   $('#login-troca').textContent = criar ? 'Entrar' : 'Criar conta';
@@ -2679,8 +2688,10 @@ async function enviarLogin(e) {
 }
 
 /* Tudo que este aparelho guardou de uma conta sai antes de outra conta entrar. */
+const CHAVES_DA_CONTA = ['cache', 'fila', 'exercicios', 'padroes', 'migrados', 'removidos', 'ativo'];
+
 function limparDadosLocais() {
-  ['cache', 'fila', 'exercicios', 'padroes', 'migrados', 'removidos', 'ativo'].forEach((k) => {
+  CHAVES_DA_CONTA.forEach((k) => {
     try { localStorage.removeItem(CHAVES[k]); } catch (e) { /* sem armazenamento */ }
   });
   cache = [];
@@ -2688,50 +2699,150 @@ function limparDadosLocais() {
   exerciciosPorDia = { A: [], B: [], C: [], D: [] };
 }
 
+/* Ao trocar de conta, os dados da que sai ficam guardados à parte (inclusive o que ainda
+   não foi enviado) e voltam quando ela for usada de novo. */
+function guardarDadosDaConta(id) {
+  const dados = {};
+  CHAVES_DA_CONTA.forEach((k) => {
+    try { const v = localStorage.getItem(CHAVES[k]); if (v != null) dados[k] = v; } catch (e) { /* sem armazenamento */ }
+  });
+  store.gravar(CHAVES.dadosDe + id, dados);
+}
+
+function restaurarDadosDaConta(id) {
+  const dados = store.ler(CHAVES.dadosDe + id, null);
+  if (!dados) return false;
+  Object.entries(dados).forEach(([k, v]) => {
+    try { localStorage.setItem(CHAVES[k], v); } catch (e) { /* sem armazenamento */ }
+  });
+  try { localStorage.removeItem(CHAVES.dadosDe + id); } catch (e) { /* sem armazenamento */ }
+  cache = store.ler(CHAVES.cache, []);
+  fila = store.ler(CHAVES.fila, []);
+  exerciciosPorDia = Object.assign({ A: [], B: [], C: [], D: [] }, store.ler(CHAVES.exercicios, {}));
+  return true;
+}
+
+function esquecerDadosDaConta(id) {
+  try { localStorage.removeItem(CHAVES.dadosDe + id); } catch (e) { /* sem armazenamento */ }
+}
+
+/* Contas entradas neste aparelho. A conta em uso tem a sessão no próprio Supabase; as
+   outras guardam aqui a sessão delas para trocar sem digitar a senha de novo. */
+const lerContas = () => store.ler(CHAVES.contas, []);
+const gravarContas = (contas) => store.gravar(CHAVES.contas, contas);
+
+function lembrarConta(user, session) {
+  if (!user) return;
+  const contas = lerContas();
+  const i = contas.findIndex((c) => c.id === user.id);
+  const conta = i >= 0 ? contas[i] : { id: user.id };
+  conta.email = user.email || conta.email || '';
+  if (session && session.refresh_token) conta.sessao = { access_token: session.access_token, refresh_token: session.refresh_token };
+  if (i < 0) contas.push(conta);
+  gravarContas(contas);
+}
+
+function esquecerConta(id) {
+  gravarContas(lerContas().filter((c) => c.id !== id));
+  esquecerDadosDaConta(id);
+}
+
+const outrasContas = () => lerContas().filter((c) => !usuario || c.id !== usuario.id);
+const pendentesDe = (id) => {
+  if (usuario && usuario.id === id) return fila.length;
+  try { return JSON.parse((store.ler(CHAVES.dadosDe + id, {}) || {}).fila || '[]').length; } catch (e) { return 0; }
+};
+
+/* Cliente à parte, sem guardar nada: renova a sessão da conta escolhida sem mexer na
+   conta em uso. Se a renovação falhar, a conta atual continua como estava. */
+let clienteTroca = null;
+function clienteAvulso() {
+  return window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'fastrep-troca' },
+  });
+}
+
+/* Cor fixa de cada conta, para reconhecer de relance. */
+const CORES_CONTA = ['#F26B1D', '#0E9AA7', '#5B63EE', '#1F9D4A', '#E23B44', '#B44FD1'];
+function corDaConta(id) {
+  let h = 0;
+  for (const ch of String(id || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return CORES_CONTA[h % CORES_CONTA.length];
+}
+const inicialDe = (email) => (email || '?').charAt(0).toUpperCase();
+
 function bloquearApp(bloquear) {
   document.querySelectorAll('.view').forEach((v) => { ocultar(v, bloquear); });
   ocultar($('#tabbar'), bloquear || !ABAS.has(estado.tela));
   ocultar($('#ao-vivo'), bloquear);
 }
 
-function abrirLogin() {
-  usuario = null;
+let adicionandoConta = false;   // login aberto por cima de uma conta em uso (dá para voltar)
+let trocandoConta = false;      // uma troca de conta em andamento
+let silenciarLogin = false;     // saindo de uma conta para entrar em outra: o login não abre no meio
+
+function abrirLogin({ adicionar = false, email = '', aviso = '' } = {}) {
+  adicionandoConta = adicionar && !!usuario;
+  if (!adicionandoConta) usuario = null;
   if (sheetAberto) fecharSheet();
   const tela = $('#tela-login');
-  if (!tela.hidden) return;
+  $('#login-fechar').hidden = !adicionandoConta;
   trocarModoLogin('entrar', { animar: false });
+  $('#login-email').value = email;
   $('#login-senha').value = '';
+  if (aviso) avisoLogin(aviso, 'ok');
+  if (!tela.hidden) return;
   tela.hidden = false;
   tela.scrollTop = 0;
   bloquearApp(true);
   document.body.classList.add('sem-conta');
 }
 
+function esconderLogin() {
+  const tela = $('#tela-login');
+  if (tela.hidden) return;
+  if (document.activeElement && tela.contains(document.activeElement)) document.activeElement.blur();
+  const sair = () => { tela.hidden = true; tela.classList.remove('is-saindo'); };
+  tela.classList.add('is-saindo');
+  document.body.classList.remove('sem-conta');
+  bloquearApp(false);
+  mostrar(estado.tela, { animar: false });   // a tela de baixo volta a ter tamanho: redesenha
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) sair();
+  else tela.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(1.02)' }], { duration: 220, easing: 'ease-out' }).finished.then(sair).catch(sair);
+  $('#login-senha').value = '';
+  $('#login-conf').value = '';
+}
+
+/* Desistiu de adicionar outra conta: volta para a que estava em uso, sem perder nada. */
+function cancelarAdicionarConta() {
+  if (!adicionandoConta) return;
+  adicionandoConta = false;
+  vibrar(5);
+  esconderLogin();
+}
+
 /* Primeira vez com conta neste aparelho: o que já estava guardado (de antes do login)
-   fica com ela e sobe para o servidor. Se outra conta usava o aparelho, começa do zero. */
+   fica com ela e sobe para o servidor. Trocando de conta, os dados da anterior ficam
+   guardados à parte e os da nova voltam (ou começa do zero). */
 function entrarNoApp(session) {
   if (!session) return;
   const mesmo = usuario && usuario.id === session.user.id;
   usuario = session.user;
-  if (mesmo && $('#tela-login').hidden) return;
+  adicionandoConta = false;
+  lembrarConta(usuario, null);
+  if (mesmo && $('#tela-login').hidden) { renderConta(); return; }
   const anterior = store.ler(CHAVES.usuario, null);
-  if (anterior && anterior !== usuario.id) limparDadosLocais();
+  if (anterior !== usuario.id) {
+    if (anterior) { guardarDadosDaConta(anterior); limparDadosLocais(); }
+    if (store.ler(CHAVES.dadosDe + usuario.id, null)) { limparDadosLocais(); restaurarDadosDaConta(usuario.id); }
+    geracaoConta++;
+    revisaoFila++;
+    erroSync = false;
+    clearTimeout(retryTimer);
+  }
   store.gravar(CHAVES.usuario, usuario.id);
   renderConta();
-
-  const tela = $('#tela-login');
-  if (!tela.hidden) {
-    if (document.activeElement && tela.contains(document.activeElement)) document.activeElement.blur();
-    const sair = () => { tela.hidden = true; tela.classList.remove('is-saindo'); };
-    tela.classList.add('is-saindo');
-    document.body.classList.remove('sem-conta');
-    bloquearApp(false);
-    mostrar(estado.tela, { animar: false });   // a tela de baixo volta a ter tamanho: redesenha
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) sair();
-    else tela.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(1.02)' }], { duration: 220, easing: 'ease-out' }).finished.then(sair).catch(sair);
-    $('#login-senha').value = '';
-    $('#login-conf').value = '';
-  }
+  esconderLogin();
   atualizarTelaComDados();
   sincronizar();
 }
@@ -2739,20 +2850,173 @@ function entrarNoApp(session) {
 function renderConta() {
   const btn = $('#conta-btn');
   if (!usuario) { btn.textContent = ''; return; }
-  btn.textContent = (usuario.email || '?').charAt(0).toUpperCase();
-  btn.setAttribute('aria-label', `Conta ${usuario.email}. Tocar para sair`);
+  btn.textContent = inicialDe(usuario.email);
+  btn.style.setProperty('--cor-conta', corDaConta(usuario.id));
+  btn.setAttribute('aria-label', `Conta ${usuario.email}`);
+  if (sheetAberto === $('#sheet-conta')) renderSheetConta();
+}
+
+function avatarConta(conta, grande = false) {
+  const el = document.createElement('span');
+  el.className = 'conta-avatar' + (grande ? ' is-grande' : '');
+  el.style.setProperty('--cor-conta', corDaConta(conta.id));
+  el.textContent = inicialDe(conta.email);
+  el.setAttribute('aria-hidden', 'true');
+  return el;
+}
+
+function renderSheetConta() {
+  if (!usuario) return;
+  const topo = $('#conta-atual-avatar');
+  topo.replaceWith(Object.assign(avatarConta(usuario, true), { id: 'conta-atual-avatar' }));
+  $('#conta-atual-email').textContent = usuario.email;
+
+  const outras = outrasContas();
+  const lista = $('#conta-outras');
+  lista.replaceChildren(...outras.map((c) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'conta-linha';
+    b.dataset.conta = c.id;
+    const n = pendentesDe(c.id);
+    const av = avatarConta(c);
+    if (n) {
+      const p = document.createElement('span');
+      p.className = 'conta-pend';
+      p.textContent = n > 99 ? '99+' : String(n);
+      av.append(p);
+    }
+    const txt = document.createElement('span');
+    txt.className = 'conta-linha-txt';
+    txt.textContent = c.email;
+    const seta = document.createElement('span');
+    seta.className = 'conta-linha-fim';
+    seta.setAttribute('aria-hidden', 'true');
+    seta.innerHTML = '<svg viewBox="0 0 24 24"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg>';
+    b.append(av, txt, seta);
+    b.setAttribute('aria-label', `Trocar para ${c.email}${n ? `, ${n} ${n === 1 ? 'registro' : 'registros'} a enviar` : ''}`);
+    return b;
+  }));
+  $('#conta-trocar').hidden = !outras.length;
+  $('#conta-sair-todas').hidden = !outras.length;
+  avisoConta(null);
+}
+
+function avisoConta(texto) {
+  const el = $('#conta-aviso');
+  el.hidden = !texto;
+  el.textContent = texto || '';
+}
+
+function abrirSheetConta() {
+  if (!usuario) return;
+  vibrar(5);
+  renderSheetConta();
+  mostrarSheet($('#sheet-conta'));
+  // Guarda já a sessão em uso: é ela que permite voltar para esta conta depois.
+  sb.auth.getSession().then(({ data }) => { if (data.session && usuario && data.session.user.id === usuario.id) lembrarConta(usuario, data.session); }).catch(() => {});
+}
+
+async function trocarConta(id) {
+  const alvo = lerContas().find((c) => c.id === id);
+  if (!alvo || trocandoConta) return;
+  if (!alvo.sessao) { abrirLogin({ adicionar: !!usuario, email: alvo.email, aviso: `Entre de novo em ${alvo.email}` }); return; }
+  if (!navigator.onLine) { avisoConta('Sem conexão. Conecte-se para trocar de conta.'); vibrar(20); return; }
+
+  const linha = document.querySelector(`.conta-linha[data-conta="${id}"]`);
+  if (linha) linha.classList.add('is-carregando');
+  avisoConta(null);
+  trocandoConta = true;
+  try {
+    if (usuario) {
+      const { data } = await sb.auth.getSession();
+      if (data.session) lembrarConta(usuario, data.session);
+    }
+    clienteTroca = clienteTroca || clienteAvulso();
+    const { data, error } = await clienteTroca.auth.refreshSession({ refresh_token: alvo.sessao.refresh_token });
+    if (error || !data.session) throw error || new Error('sem sessão');
+    const nova = await sb.auth.setSession({ access_token: data.session.access_token, refresh_token: data.session.refresh_token });
+    if (nova.error || !nova.data.session) throw nova.error || new Error('sem sessão');
+    vibrar(12);
+    if (sheetAberto) fecharSheet();
+    entrarNoApp(nova.data.session);
+  } catch (err) {
+    console.warn('Troca de conta falhou', err);
+    const rede = !navigator.onLine || /fetch|network/i.test(String((err && err.message) || ''));
+    if (rede) {
+      avisoConta('Sem conexão. Conecte-se para trocar de conta.');
+      vibrar(20);
+    } else {
+      // A sessão guardada venceu ou foi encerrada: pede a senha só desta conta.
+      const contas = lerContas();
+      const c = contas.find((x) => x.id === id);
+      if (c) { delete c.sessao; gravarContas(contas); }
+      abrirLogin({ adicionar: !!usuario, email: alvo.email, aviso: `Entre de novo em ${alvo.email}` });
+    }
+  } finally {
+    trocandoConta = false;
+    if (linha) linha.classList.remove('is-carregando');
+  }
+}
+
+function abrirAdicionarConta() {
+  vibrar(5);
+  // A sessão atual fica guardada antes: entrar com outra conta substitui a do Supabase.
+  sb.auth.getSession().then(({ data }) => { if (data.session && usuario) lembrarConta(usuario, data.session); }).catch(() => {});
+  abrirLogin({ adicionar: true });
+}
+
+function textoPendentes(n) {
+  return `${n} ${n === 1 ? 'registro ainda não foi enviado' : 'registros ainda não foram enviados'} e ${n === 1 ? 'vai se perder' : 'vão se perder'} neste aparelho.`;
+}
+
+/* Encerra a sessão de uma conta guardada (não a em uso) no servidor, sem esperar muito. */
+function encerrarSessaoGuardada(conta) {
+  if (!conta.sessao || !navigator.onLine) return Promise.resolve();
+  const c = clienteAvulso();
+  const tarefa = c.auth.setSession(conta.sessao).then(({ data }) => (data.session ? c.auth.signOut({ scope: 'local' }) : null));
+  return Promise.race([tarefa.catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
 }
 
 async function sairDaConta() {
   if (!usuario) return;
   const n = fila.length;
-  const aviso = n
-    ? `Sair da conta ${usuario.email}?\n${n} ${n === 1 ? 'registro ainda não foi enviado' : 'registros ainda não foram enviados'} e ${n === 1 ? 'vai se perder' : 'vão se perder'} neste aparelho.`
-    : `Sair da conta ${usuario.email}?`;
-  if (!confirm(aviso)) return;
+  if (!confirm(n ? `Sair da conta ${usuario.email}?\n${textoPendentes(n)}` : `Sair da conta ${usuario.email}?`)) return;
+  const saindo = usuario;
+  const proxima = outrasContas().find((c) => c.sessao);
+  silenciarLogin = !!proxima;
   try { await sb.auth.signOut({ scope: 'local' }); } catch (e) { /* sem conexão: sai só daqui */ }
+  esquecerConta(saindo.id);
   limparDadosLocais();
   store.gravar(CHAVES.usuario, null);
+  usuario = null;
+  renderConta();
+  atualizarTelaComDados();
+  // Havendo outra conta neste aparelho, segue nela; senão, volta para o login.
+  if (proxima) {
+    await trocarConta(proxima.id);
+    silenciarLogin = false;
+    if (!usuario && $('#tela-login').hidden) abrirLogin({ email: proxima.email });
+  } else {
+    abrirLogin();
+  }
+}
+
+async function sairDeTodas() {
+  if (!usuario) return;
+  const contas = lerContas();
+  const n = contas.reduce((t, c) => t + pendentesDe(c.id), 0);
+  if (!confirm(n ? `Sair de todas as contas?\n${textoPendentes(n)}` : 'Sair de todas as contas deste aparelho?')) return;
+  silenciarLogin = true;
+  await Promise.all(outrasContas().map(encerrarSessaoGuardada));
+  try { await sb.auth.signOut({ scope: 'local' }); } catch (e) { /* sem conexão: sai só daqui */ }
+  contas.forEach((c) => esquecerDadosDaConta(c.id));
+  gravarContas([]);
+  limparDadosLocais();
+  store.gravar(CHAVES.usuario, null);
+  usuario = null;
+  silenciarLogin = false;
+  renderConta();
   atualizarTelaComDados();
   abrirLogin();
 }
@@ -2773,7 +3037,18 @@ function ligarLogin() {
   document.querySelectorAll('.login-input input').forEach((i) => i.addEventListener('input', () => {
     i.closest('.login-input').classList.remove('is-invalid');
   }));
-  $('#conta-btn').addEventListener('click', sairDaConta);
+  $('#login-fechar').addEventListener('click', cancelarAdicionarConta);
+
+  $('#conta-btn').addEventListener('click', abrirSheetConta);
+  $('#conta-fechar').addEventListener('click', fecharSheet);
+  $('#conta-outras').addEventListener('click', (e) => {
+    const b = e.target.closest('.conta-linha');
+    if (b) trocarConta(b.dataset.conta);
+  });
+  $('#conta-adicionar').addEventListener('click', abrirAdicionarConta);
+  $('#conta-sair').addEventListener('click', sairDaConta);
+  $('#conta-sair-todas').addEventListener('click', sairDeTodas);
+  ligarArrasteSheet($('#conta-grab'), $('#sheet-conta'));
 
   // O Supabase avisa quando a sessão começa (inclusive ao abrir o link de confirmação)
   // e quando acaba. As chamadas ao banco saem do callback para não travar a sessão.
@@ -2781,6 +3056,7 @@ function ligarLogin() {
     setTimeout(() => {
       if (session && (evento === 'INITIAL_SESSION' || evento === 'SIGNED_IN')) entrarNoApp(session);
       else if (evento === 'TOKEN_REFRESHED' && session) usuario = session.user;
+      else if (silenciarLogin) return;
       else if (evento === 'SIGNED_OUT' || (evento === 'INITIAL_SESSION' && !session)) abrirLogin();
     }, 0);
   });

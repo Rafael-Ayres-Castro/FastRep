@@ -227,6 +227,9 @@
 
   <!-- ============ LOGIN: cada conta com os seus treinos ============ -->
   <section class="login" id="tela-login" aria-labelledby="login-titulo" hidden>
+    <button type="button" class="login-fechar" id="login-fechar" aria-label="Voltar para a conta em uso" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
     <div class="login-hero" aria-hidden="true">
       <div class="login-marca">
         <img src="icons/icon.svg" alt="">
@@ -342,6 +345,45 @@
       <b class="dia-cab-vol" id="dia-vol"></b>
     </div>
     <div class="dia-lista" id="dia-lista"></div>
+  </div>
+
+  <!-- ============ SHEET: CONTA (trocar, adicionar, sair) ============ -->
+  <div class="sheet sheet-pagina sheet-conta" id="sheet-conta" role="dialog" aria-modal="true" aria-labelledby="conta-title" hidden>
+    <div class="sheet-grab" id="conta-grab">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-nav">
+        <button type="button" class="nav-txt" id="conta-fechar">Fechar</button>
+        <h2 class="sheet-nav-titulo" id="conta-title">Conta</h2>
+        <span></span>
+      </div>
+    </div>
+
+    <section class="conta-atual">
+      <span id="conta-atual-avatar"></span>
+      <strong class="conta-atual-email" id="conta-atual-email"></strong>
+      <div class="sync" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="conta-grupo" id="conta-trocar" aria-label="Trocar de conta" hidden>
+      <div id="conta-outras"></div>
+    </section>
+
+    <p class="conta-aviso" id="conta-aviso" role="alert" hidden></p>
+
+    <section class="conta-grupo">
+      <button type="button" class="conta-linha" id="conta-adicionar">
+        <span class="conta-ic is-add" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>
+        <span class="conta-linha-txt">Adicionar outra conta</span>
+      </button>
+      <button type="button" class="conta-linha is-sair" id="conta-sair">
+        <span class="conta-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20a7 7 0 0 1 14 0M16 11h6"/></svg></span>
+        <span class="conta-linha-txt">Sair desta conta</span>
+      </button>
+      <button type="button" class="conta-linha is-sair" id="conta-sair-todas" hidden>
+        <span class="conta-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3"/><path d="M15 16l4-4-4-4M19 12H9"/></svg></span>
+        <span class="conta-linha-txt">Sair de todas as contas</span>
+      </button>
+    </section>
   </div>
 
   <!-- ============ SHEET: FILTRO DOS GRÁFICOS ============ -->

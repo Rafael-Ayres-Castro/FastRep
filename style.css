@@ -1016,3 +1016,81 @@ body.sem-conta .view, body.sem-conta .tabbar, body.sem-conta .ao-vivo { display:
 @media (prefers-reduced-motion: reduce) {
   .login-arte { animation: none; }
 }
+
+/* ---------- Página da conta: a conta em uso em destaque, as outras a um toque ---------- */
+.conta-btn { color: var(--cor-conta, var(--accent)); }
+.conta-avatar {
+  position: relative; flex-shrink: 0;
+  width: 44px; height: 44px; border-radius: 50%;
+  background: var(--cor-conta, var(--accent)); color: #FFFFFF;
+  display: grid; place-items: center;
+  font-size: 19px; font-weight: 700;
+}
+.conta-avatar.is-grande {
+  width: 88px; height: 88px; font-size: 38px;
+  box-shadow: 0 0 0 4px var(--surface), 0 0 0 6px var(--cor-conta, var(--accent)), 0 12px 28px rgba(17, 18, 20, 0.12);
+  animation: conta-entra 420ms var(--ease-out) both;
+}
+@keyframes conta-entra { from { opacity: 0; transform: scale(0.85); } }
+.conta-pend {
+  position: absolute; top: -4px; right: -6px;
+  min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px;
+  background: var(--warn); color: #FFFFFF; box-shadow: 0 0 0 2px var(--surface-2);
+  display: grid; place-items: center;
+  font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+
+.conta-atual {
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  padding: 18px 0 6px; text-align: center;
+}
+.conta-atual-email { margin-top: 6px; font-size: 21px; font-weight: 700; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.conta-atual .sync { padding: 6px 12px; font-size: 15px; color: var(--ok); background: var(--ok-bg); }
+.conta-atual .sync.is-sending { color: var(--accent); background: var(--accent-bg); }
+
+.conta-grupo {
+  display: flex; flex-direction: column;
+  border-radius: var(--r-md); background: var(--surface-2); overflow: hidden;
+}
+#conta-outras { display: contents; }
+.conta-linha {
+  width: 100%; min-height: 68px; padding: 12px 16px;
+  display: flex; align-items: center; gap: 14px; text-align: left;
+  transition: background-color 120ms ease;
+}
+.conta-linha + .conta-linha { box-shadow: inset 0 1px 0 var(--line); }
+.conta-linha:active { transform: none; background: rgba(17, 18, 20, 0.05); }
+.conta-linha-txt { flex: 1; min-width: 0; font-size: 17px; font-weight: 500; overflow-wrap: anywhere; }
+.conta-linha-fim { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: var(--text-2); }
+.conta-linha-fim svg { width: 20px; height: 20px; }
+.conta-linha.is-carregando { pointer-events: none; }
+.conta-linha.is-carregando .conta-linha-fim svg { display: none; }
+.conta-linha.is-carregando .conta-linha-fim::after {
+  content: ""; width: 20px; height: 20px; border-radius: 50%;
+  border: 2.5px solid var(--line); border-top-color: var(--accent);
+  animation: conta-gira 700ms linear infinite;
+}
+@keyframes conta-gira { to { transform: rotate(360deg); } }
+.conta-ic {
+  width: 44px; height: 44px; border-radius: 50%; flex-shrink: 0;
+  display: grid; place-items: center;
+  background: var(--surface); color: var(--text);
+}
+.conta-ic.is-add { color: var(--accent); }
+.conta-ic svg { width: 22px; height: 22px; }
+.conta-linha.is-sair, .conta-linha.is-sair .conta-ic { color: var(--danger); }
+.conta-aviso { margin: -6px 0 0; font-size: 15px; font-weight: 500; color: var(--danger); text-align: center; }
+
+/* Login aberto para adicionar conta: um X para voltar à conta em uso */
+.login-fechar {
+  position: absolute; z-index: 2;
+  top: calc(var(--safe-top) + 12px); right: var(--pad);
+  width: 44px; height: 44px; border-radius: 50%;
+  background: var(--surface); box-shadow: var(--sombra);
+  display: grid; place-items: center; color: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conta-avatar.is-grande { animation: none; }
+  .conta-linha.is-carregando .conta-linha-fim::after { animation-duration: 1.6s; }
+}
