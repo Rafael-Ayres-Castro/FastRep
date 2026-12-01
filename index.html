@@ -83,8 +83,6 @@
       </div>
     </div>
 
-    <div id="treino-semana"></div>
-
     <div class="scroll-list">
       <ul class="ex-list" id="ex-list"></ul>
       <p class="empty" id="ex-empty" hidden>Nenhum exercício neste dia ainda.<br>Toque em <strong>Novo exercício</strong> para começar.</p>
@@ -94,10 +92,14 @@
 
     <p class="hint" id="ex-hint">Segure um exercício para editar ou remover.</p>
 
-    <button type="button" class="dashed-btn" id="btn-novo-ex">
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-      <span>Novo exercício</span>
-    </button>
+    <div class="treino-acoes">
+      <button type="button" class="btn-mais" id="btn-novo-ex" aria-label="Novo exercício">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button type="button" class="cta-treino" id="btn-treino">
+        <span class="cta-treino-main" id="btn-treino-main"></span>
+      </button>
+    </div>
   </main>
 
   <!-- ============ TELA 3: REGISTRAR SÉRIE ============ -->
@@ -114,8 +116,7 @@
       <div class="anel-wrap">
         <svg class="anel" id="serie-anel" viewBox="0 0 120 120" aria-hidden="true"></svg>
         <div class="serie-counter">
-          <span class="serie-tag">Nova série</span>
-          <span class="serie-num" id="serie-num">1</span>
+          <span class="serie-num" id="serie-num">0</span>
         </div>
       </div>
       <h1 class="display ex-nome" id="ex-nome"></h1>
@@ -123,15 +124,7 @@
 
     <section class="feitas">
       <div class="section-head">
-        <div class="feitas-nav">
-          <button type="button" class="nav-dia" id="feitas-ant" aria-label="Dia anterior com registro" hidden>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
-          </button>
-          <span class="eyebrow" id="feitas-titulo">Feitas hoje</span>
-          <button type="button" class="nav-dia" id="feitas-prox" aria-label="Próximo dia com registro" hidden>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-          </button>
-        </div>
+        <span class="eyebrow">Feitas hoje</span>
         <button type="button" class="ghost-btn" id="btn-desfazer" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg>
           <span>Desfazer</span>
@@ -143,30 +136,14 @@
 
     <div class="spacer"></div>
 
-    <section class="reps">
-      <div class="section-head">
+    <section class="roletas">
+      <div class="roleta-campo">
         <span class="eyebrow">Repetições</span>
-        <div class="stepper">
-          <button type="button" class="step-btn" id="reps-menos" aria-label="Menos uma repetição">−</button>
-          <span class="step-val" id="reps-val" aria-live="polite">12</span>
-          <button type="button" class="step-btn" id="reps-mais" aria-label="Mais uma repetição">+</button>
-        </div>
+        <div id="roleta-reps"></div>
       </div>
-      <div class="reps-grid" id="reps-grid" role="group" aria-label="Repetições"></div>
-    </section>
-
-    <section class="carga">
-      <div class="section-head compact">
-        <span class="eyebrow">Carga <span class="opt">(opcional)</span></span>
-        <button type="button" class="toggle-chip" id="btn-sem-carga" aria-pressed="false">Sem carga</button>
-      </div>
-      <div class="carga-row" id="carga-row">
-        <button type="button" class="carga-btn" id="carga-menos" aria-label="Menos 2,5 kg">−2,5</button>
-        <label class="carga-display" for="carga-input">
-          <input id="carga-input" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="done" aria-label="Carga em kg">
-          <span class="unit">kg</span>
-        </label>
-        <button type="button" class="carga-btn" id="carga-mais" aria-label="Mais 2,5 kg">+2,5</button>
+      <div class="roleta-campo">
+        <span class="eyebrow">Carga</span>
+        <div id="roleta-carga"></div>
       </div>
     </section>
 
@@ -245,40 +222,63 @@
     </button>
   </nav>
 
+  <!-- ============ TREINO EM ANDAMENTO: cronômetro e volume ============ -->
+  <button type="button" class="ao-vivo" id="ao-vivo" hidden>
+    <span class="ao-vivo-ic" id="ao-vivo-ic" aria-hidden="true"></span>
+    <span class="ao-vivo-tempo" id="ao-vivo-tempo">0:00</span>
+    <span class="ao-vivo-vol" id="ao-vivo-vol">0 kg</span>
+    <svg class="ao-vivo-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+  </button>
+
   <!-- ============ SHEET: NOVO / EDITAR EXERCÍCIO ============ -->
   <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
-  <form class="sheet" id="sheet-novo" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+  <form class="sheet sheet-pagina" id="sheet-novo" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
     <div class="sheet-grab" id="sheet-grab">
       <div class="sheet-handle" aria-hidden="true"></div>
-      <div class="sheet-grab-txt">
-        <span class="eyebrow" id="sheet-eyebrow">Adicionar ao treino</span>
-        <h2 class="display sheet-title" id="sheet-title">Novo exercício</h2>
+      <div class="sheet-nav">
+        <button type="button" class="nav-txt" id="sheet-cancelar">Cancelar</button>
+        <h2 class="sheet-nav-titulo" id="sheet-title">Novo exercício</h2>
+        <button type="submit" class="nav-txt is-pri" id="sheet-salvar">Adicionar</button>
       </div>
     </div>
-    <div class="field">
-      <label for="novo-nome" id="novo-nome-label">Nome</label>
-      <label class="nome-linha">
-        <input id="novo-nome" type="text" placeholder="Ex.: Leg press 45°" autocomplete="off" autocapitalize="sentences" enterkeyhint="done" maxlength="60">
-        <svg class="nome-lapis" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
-      </label>
-      <p class="field-erro" id="novo-erro" role="alert" hidden></p>
-    </div>
-    <div class="field-duo">
-      <div class="field">
-        <label for="padrao-reps">Reps padrão</label>
-        <input id="padrao-reps" type="text" inputmode="numeric" placeholder="12" autocomplete="off" enterkeyhint="done" maxlength="2">
+    <label class="nome-card">
+      <span class="nome-badge" id="sheet-badge" aria-hidden="true"></span>
+      <input id="novo-nome" type="text" placeholder="Nome do exercício" aria-label="Nome do exercício" autocomplete="off" autocapitalize="sentences" enterkeyhint="done" maxlength="60">
+    </label>
+    <p class="field-erro" id="novo-erro" role="alert" hidden></p>
+    <section class="roletas">
+      <div class="roleta-campo">
+        <span class="eyebrow">Reps padrão</span>
+        <div id="roleta-padrao-reps"></div>
       </div>
-      <div class="field">
-        <label for="padrao-carga">Carga padrão (kg)</label>
-        <input id="padrao-carga" type="text" inputmode="decimal" placeholder="—" autocomplete="off" enterkeyhint="done" maxlength="6">
+      <div class="roleta-campo">
+        <span class="eyebrow">Carga padrão</span>
+        <div id="roleta-padrao-carga"></div>
       </div>
-    </div>
-    <div class="sheet-actions">
-      <button type="button" class="btn-sec" id="sheet-cancelar">Cancelar</button>
-      <button type="submit" class="btn-pri" id="sheet-salvar">Adicionar</button>
-    </div>
+    </section>
     <button type="button" class="btn-remover" id="sheet-remover" hidden>Remover do treino</button>
   </form>
+
+  <!-- ============ SHEET: EDITAR UM TREINO DA LINHA DO TEMPO ============ -->
+  <div class="sheet sheet-pagina" id="sheet-dia" role="dialog" aria-modal="true" aria-labelledby="dia-title" hidden>
+    <div class="sheet-grab" id="dia-grab">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-nav">
+        <button type="button" class="nav-txt" id="dia-cancelar">Cancelar</button>
+        <h2 class="sheet-nav-titulo" id="dia-title">Editar treino</h2>
+        <button type="button" class="nav-txt is-pri" id="dia-salvar">Salvar</button>
+      </div>
+    </div>
+    <div class="dia-cab">
+      <span class="hist-badge" id="dia-badge" aria-hidden="true"></span>
+      <div class="dia-cab-txt">
+        <strong id="dia-nome"></strong>
+        <span id="dia-data"></span>
+      </div>
+      <b class="dia-cab-vol" id="dia-vol"></b>
+    </div>
+    <div class="dia-lista" id="dia-lista"></div>
+  </div>
 
   <!-- ============ SHEET: FILTRO DOS GRÁFICOS ============ -->
   <div class="sheet sheet-filtro" id="sheet-filtro" role="dialog" aria-modal="true" aria-labelledby="filtro-title" hidden>

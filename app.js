@@ -40,6 +40,7 @@ const CHAVES = {
   padroes:    'serie.padroes',         // { 'supino reto': { reps: 12, carga: 40 } }
   migrados:   'serie.exercicios_migrados', // este aparelho já enviou sua lista à tabela "exercicios"
   removidos:  'serie.exercicios_removidos', // ['A|supino reto'] não voltam ao baixar do servidor
+  ativo:      'serie.treino_ativo',        // { dia: 'A', inicio: ISO } do treino em andamento
 };
 
 const store = {
@@ -138,6 +139,14 @@ function gravarFila() { revisaoFila++; store.gravar(CHAVES.fila, fila); }
 
 function enfileirarInsert(serie) {
   fila.push({ op: 'insert', serie });
+  gravarFila();
+}
+
+/* Edição de uma série: o upsert pelo id serve para série nova e para série já enviada. */
+function enfileirarUpsert(serie) {
+  const i = fila.findIndex((o) => o.op === 'insert' && o.serie.id === serie.id);
+  if (i >= 0) fila[i].serie = { ...serie };
+  else fila.push({ op: 'insert', serie: { ...serie } });
   gravarFila();
 }
 
@@ -311,6 +320,7 @@ function atualizarTelaComDados() {
   if (estado.tela === 'exercicio') renderExercicio();
   if (estado.tela === 'historico') renderHistorico();
   if (estado.tela === 'graficos') renderGraficos();
+  atualizarAoVivo();
 }
 
 async function sincronizar() {
@@ -371,9 +381,7 @@ const estado = {
   grafSemana: 0,          // semana do gráfico da tela inicial (0 = atual, -1 = passada)
   histFoco: null,          // dia tocado no gráfico da tela inicial: o Histórico abre nele
   editando: null,   // nome do exercício aberto no sheet de edição
-  diaSel: null,     // dia escolhido nas faixas de semana ('2026-10-31'); null = hoje no treino, todos no histórico
-  semanaDesl: 0,    // quantas semanas a faixa está deslocada em relação à atual
-  diaVerEx: null,   // dia mostrado em "Feitas" na tela de registro; null = hoje
+  padraoSheet: { reps: null, carga: null },   // padrões escolhidos nas roletas do sheet
   grafFiltro: { ex: null, treino: 'todos', de: null, ate: null },   // filtro da tela Gráficos (datas 'aaaa-mm-dd')
   grafMetrica: 'rm',
 };
@@ -517,95 +525,7 @@ function semanaDeslDe(chave) {
   return Math.round((segunda(parseChave(chave)) - segunda(new Date())) / (7 * 86400000));
 }
 
-/* Tocar de novo no dia já escolhido desfaz a escolha. */
-function selecionarDia(chave, aoMudar, manter = false) {
-  estado.diaSel = !manter && estado.diaSel === chave ? null : chave;
-  estado.semanaDesl = estado.diaSel ? semanaDeslDe(estado.diaSel) : estado.semanaDesl;
-  vibrar(5);
-  aoMudar();
-}
-
-/* Os sete dias, de segunda a domingo, da semana em que a faixa está. */
-function diasDaSemana() {
-  const inicio = new Date();
-  inicio.setDate(inicio.getDate() - (inicio.getDay() + 6) % 7 + estado.semanaDesl * 7);
-  return Array.from({ length: 7 }, (_, i) => { const d = new Date(inicio); d.setDate(d.getDate() + i); return d; });
-}
-
 const periodoDaSemana = (dias) => `${dataCurtinha(chaveData(dias[0]))} – ${dataCurtinha(chaveData(dias[6]))}`;
-
-function criarSetasSemana(aoMudar) {
-  const seta = (rotulo, caminho, delta, desativada) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'nav-dia';
-    b.setAttribute('aria-label', rotulo);
-    b.disabled = desativada;
-    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${caminho}"/></svg>`;
-    b.addEventListener('click', () => { estado.semanaDesl += delta; vibrar(5); aoMudar(); });
-    return b;
-  };
-  return [seta('Semana anterior', 'm15 18-6-6 6-6', -1, false), seta('Próxima semana', 'm9 18 6-6-6-6', 1, estado.semanaDesl >= 0)];
-}
-
-/* Seletor de dia: semana de segunda a domingo, setas para trocar de semana e calendário
-   para ir a qualquer data. Dia treinado ganha a cor do treino (branco se houve mais de um). */
-function criarSeletorDia(series, aoMudar, { hojePadrao = false } = {}) {
-  const hoje = hojeChave();
-  const dias = diasDaSemana();
-
-  const box = document.createElement('div');
-  box.className = 'seletor-dia';
-  const head = document.createElement('div');
-  head.className = 'seletor-head';
-  const meio = document.createElement(estado.diaSel ? 'button' : 'span');
-  meio.className = 'seletor-periodo';
-  if (estado.diaSel) {
-    meio.type = 'button';
-    meio.classList.add('is-sel');
-    meio.textContent = `${capitalizar(dataCurta(parseChave(estado.diaSel)))} ×`;
-    meio.setAttribute('aria-label', hojePadrao ? 'Voltar para hoje' : 'Ver todos os dias');
-    meio.addEventListener('click', () => { estado.diaSel = null; estado.semanaDesl = 0; vibrar(5); aoMudar(); });
-  } else {
-    meio.textContent = periodoDaSemana(dias);
-  }
-  const cal = document.createElement('label');
-  cal.className = 'nav-dia seletor-cal';
-  cal.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/></svg><input type="date" aria-label="Escolher uma data">';
-  const campo = cal.querySelector('input');
-  campo.max = hoje;
-  campo.value = estado.diaSel || hoje;
-  campo.addEventListener('click', () => { try { campo.showPicker(); } catch (e) { /* o toque já abre o seletor */ } });
-  campo.addEventListener('change', () => { if (campo.value && campo.value <= hoje) selecionarDia(campo.value, aoMudar, true); });
-  const [anterior, proxima] = criarSetasSemana(aoMudar);
-  head.append(anterior, meio, proxima, cal);
-  box.appendChild(head);
-
-  const semana = document.createElement('div');
-  semana.className = 'hist-semana';
-  semana.setAttribute('role', 'group');
-  semana.setAttribute('aria-label', 'Escolher o dia');
-  dias.forEach((d, i) => {
-    const k = chaveData(d);
-    const treinos = [...new Set(series.filter((s) => chaveData(s.criado_em) === k).map((s) => s.dia_treino))].sort();
-    const sel = estado.diaSel ? estado.diaSel === k : hojePadrao && k === hoje;
-    const c = document.createElement('button');
-    c.type = 'button';
-    c.className = 'hist-semana-dia' + (k === hoje ? ' is-hoje' : '') + (sel ? ' is-sel' : '');
-    c.disabled = k > hoje;
-    c.setAttribute('aria-pressed', String(sel));
-    c.setAttribute('aria-label', `${dataCurta(d)}${treinos.length ? `: ${treinos.map((x) => NOMES_TREINO[x]).join(' e ')}` : ''}`);
-    c.innerHTML = '<b></b><span></span>';
-    c.firstChild.textContent = d.getDate();
-    c.firstChild.classList.toggle('is-on', treinos.length > 0);
-    if (treinos.length === 1) c.firstChild.dataset.dia = treinos[0];
-    c.lastChild.textContent = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'][i];
-    c.addEventListener('click', () => selecionarDia(k, aoMudar));
-    semana.appendChild(c);
-  });
-  box.appendChild(semana);
-  return box;
-}
 
 function gravarExercicios() { store.gravar(CHAVES.exercicios, exerciciosPorDia); }
 
@@ -620,11 +540,106 @@ function gravarPadrao(nome, padrao) {
   store.gravar(CHAVES.padroes, padroes);
 }
 
-function lerPadraoDoSheet() {
-  const reps = lerNumero($('#padrao-reps').value);
+/* =====================================================================
+   ROLETA (seletor de números como o do iPhone)
+   A lista rola de verdade, com o impulso e o encaixe nativos do aparelho: arrastar para
+   cima aumenta, para baixo diminui. Cada número que passa pela faixa do meio dá um toque
+   háptico leve. Tocar num número vizinho leva até ele.
+   ===================================================================== */
+
+const ROLETA_ITEM = 44;   // altura de cada número; igual a --item-h no CSS
+const VALORES_REPS = Array.from({ length: 60 }, (_, i) => i + 1);
+const VALORES_CARGA = [null, ...Array.from({ length: 121 }, (_, i) => i * 2.5)];   // — (sem carga), 0 a 300 kg
+const fmtCargaRoleta = (v) => (v == null ? '—' : fmtKg(v));
+
+function criarRoleta(el, { valores, fmt, unid, rotulo, aoMudar }) {
+  el.className = 'roleta';
+  el.tabIndex = 0;
+  el.setAttribute('role', 'spinbutton');
+  el.setAttribute('aria-label', rotulo);
+  el.innerHTML = '<div class="roleta-faixa" aria-hidden="true"></div><div class="roleta-lista" aria-hidden="true"></div><span class="roleta-unid" aria-hidden="true"></span>';
+  el.querySelector('.roleta-unid').textContent = unid;
+  const lista = el.querySelector('.roleta-lista');
+  let vals = [];
+  let itens = [];
+  let idx = -1;
+  let pintados = [];
+  let raf = 0;
+  let ultimoTick = 0;
+  let programado = false;   // posição mudada pelo app, não pelo dedo: não avisa nem vibra
+
+  const montar = (novos) => {
+    vals = novos;
+    itens = vals.map((v, i) => {
+      const d = document.createElement('div');
+      d.className = 'roleta-item';
+      d.dataset.i = i;
+      d.textContent = fmt(v);
+      return d;
+    });
+    lista.replaceChildren(...itens);
+    pintados = [];
+  };
+
+  // Os números perto da faixa crescem e acendem; os de longe encolhem e somem.
+  const pintar = () => {
+    raf = 0;
+    const pos = lista.scrollTop / ROLETA_ITEM;
+    const de = Math.max(0, Math.floor(pos) - 3);
+    const ate = Math.min(itens.length - 1, Math.ceil(pos) + 3);
+    pintados.forEach((i) => { if (i < de || i > ate) { itens[i].style.transform = ''; itens[i].style.opacity = ''; } });
+    pintados = [];
+    for (let i = de; i <= ate; i++) {
+      const a = Math.min(Math.abs(i - pos), 3);
+      itens[i].style.transform = `scale(${(1 - a * 0.14).toFixed(3)})`;
+      itens[i].style.opacity = (1 - a * 0.32).toFixed(3);
+      pintados.push(i);
+    }
+    const novo = Math.min(vals.length - 1, Math.max(0, Math.round(pos)));
+    if (novo === idx) return;
+    idx = novo;
+    el.setAttribute('aria-valuetext', `${fmt(vals[idx])} ${unid}`);
+    if (programado) return;
+    if (performance.now() - ultimoTick > 35) { ultimoTick = performance.now(); vibrar(3); }
+    aoMudar(vals[idx]);
+  };
+
+  lista.addEventListener('scroll', () => {
+    if (programado && Math.abs(lista.scrollTop - idx * ROLETA_ITEM) > 1) programado = false;
+    if (!raf) raf = requestAnimationFrame(pintar);
+  }, { passive: true });
+  // O dedo na roleta devolve o controle a ela, mesmo no meio de um ajuste do app.
+  lista.addEventListener('pointerdown', () => { programado = false; });
+  lista.addEventListener('wheel', () => { programado = false; }, { passive: true });
+
+  const irPara = (i) => {
+    programado = false;
+    lista.scrollTo({ top: i * ROLETA_ITEM, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
+  lista.addEventListener('click', (e) => {
+    const item = e.target.closest('.roleta-item');
+    if (item) irPara(Number(item.dataset.i));
+  });
+  el.addEventListener('keydown', (e) => {
+    const passo = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+    if (!passo) return;
+    e.preventDefault();
+    irPara(Math.min(vals.length - 1, Math.max(0, idx + passo)));
+  });
+
+  montar(valores);
   return {
-    reps: reps == null || reps < 1 ? null : Math.min(99, Math.round(reps)),
-    carga: lerNumero($('#padrao-carga').value),
+    /** Coloca um valor na faixa do meio; um valor fora da lista (ex.: 11,25 kg) entra nela. */
+    definir(valor) {
+      const base = valores.includes(valor) ? valores : [...valores, valor].sort((a, b) => (a ?? -1) - (b ?? -1));
+      if (base.length !== vals.length || base.some((v, j) => v !== vals[j])) montar(base);
+      const i = vals.indexOf(valor);
+      programado = true;
+      idx = i;
+      lista.scrollTop = i * ROLETA_ITEM;
+      el.setAttribute('aria-valuetext', `${fmt(vals[i])} ${unid}`);
+      pintar();
+    },
   };
 }
 
@@ -947,15 +962,9 @@ function escolherDia(dia) {
    4b. TELA TREINO (lista de exercícios do dia)
    ===================================================================== */
 
-const chaveTreino = () => estado.diaSel ?? hojeChave();
-
 function resumoExercicio(nome) {
-  const chave = chaveTreino();
-  const doDia = seriesDoDia(estado.dia, nome, chave);
-  if (doDia.length) {
-    return { hoje: doDia.length, grupos: agruparSeries(doDia) };
-  }
-  if (chave !== hojeChave()) return { hoje: 0, texto: 'Sem registro nesse dia' };
+  const doDia = seriesHoje(estado.dia, nome);
+  if (doDia.length) return { hoje: doDia.length, grupos: agruparSeries(doDia) };
   const ultima = ultimaSerieDe(nome);
   if (!ultima) return { hoje: 0, texto: 'Sem registro ainda' };
   const k = chaveData(ultima.criado_em);
@@ -964,24 +973,20 @@ function resumoExercicio(nome) {
   return { hoje: 0, texto: `Última vez: ${daquelaVez.length} × ${ultima.repeticoes}${carga}` };
 }
 
+/* A tela do treino é sempre de hoje: dias passados se corrigem na Linha do tempo. */
 function renderTreino() {
   const dia = estado.dia;
+  const hoje = hojeChave();
   $('#treino-dia').textContent = NOMES_TREINO[dia];
-  const chave = chaveTreino();
-  const eHoje = chave === hojeChave();
-  $('#treino-data').textContent = capitalizar(dataCurta(parseChave(chave)));
+  $('#treino-data').textContent = capitalizar(dataCurta(parseChave(hoje)));
 
-  const doDia = cache.filter((s) => s.dia_treino === dia && chaveData(s.criado_em) === chave);
-  const quando = eHoje ? 'hoje' : 'nesse dia';
-  $('#treino-resumo').textContent = doDia.length ? `${doDia.length} ${doDia.length === 1 ? 'série' : 'séries'} ${quando}` : `Nenhuma série ${quando}`;
+  const doDia = cache.filter((s) => s.dia_treino === dia && chaveData(s.criado_em) === hoje);
+  $('#treino-resumo').textContent = doDia.length ? `${doDia.length} ${doDia.length === 1 ? 'série' : 'séries'} hoje` : 'Nenhuma série hoje';
   $('#treino-icone').dataset.dia = dia;
-  $('#treino-semana').replaceChildren(criarSeletorDia(cache.filter((s) => s.dia_treino === dia), renderTreino, { hojePadrao: true }));
 
   const lista = $('#ex-list');
   lista.innerHTML = '';
-  // Em um dia passado, entram também os exercícios que depois saíram da lista do treino.
-  const nomes = [...(exerciciosPorDia[dia] || [])];
-  if (!eHoje) doDia.forEach((s) => { if (!nomes.includes(s.exercicio)) nomes.push(s.exercicio); });
+  const nomes = exerciciosPorDia[dia] || [];
 
   nomes.forEach((nome) => {
     const r = resumoExercicio(nome);
@@ -993,7 +998,7 @@ function renderTreino() {
     btn.innerHTML = `
       <span class="ex-info"><span class="ex-title"></span><span class="ex-sub"></span></span>
       ${r.hoje
-        ? `<span class="ex-count" aria-label="${r.hoje} séries ${quando}">${r.hoje}</span>`
+        ? `<span class="ex-count" aria-label="${r.hoje} séries hoje">${r.hoje}</span>`
         : '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>'}`;
     btn.querySelector('.ex-title').textContent = nome;
     const sub = btn.querySelector('.ex-sub');
@@ -1014,14 +1019,29 @@ function renderTreino() {
 
   $('#ex-empty').hidden = nomes.length > 0;
   $('#ex-hint').hidden = nomes.length === 0;
+  renderBotaoTreino();
 }
+
+/* Segurar 600 ms dispara a ação. Ao soltar, o clique que viria a seguir é descartado:
+   senão ele cairia no que acabou de abrir embaixo do dedo (ex.: uma linha do sheet). */
+let longPressDisparou = false;
+const engolirClique = (e) => { e.stopPropagation(); e.preventDefault(); };
+// O dedo pode soltar fora do elemento (o sheet já cobriu a tela): escuta na janela, uma vez só.
+window.addEventListener('pointerup', () => {
+  if (!longPressDisparou) return;
+  longPressDisparou = false;
+  window.addEventListener('click', engolirClique, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener('click', engolirClique, { capture: true }), 400);
+}, true);
 
 function ligarLongPress(el, acao) {
   let timer = null;
   const cancelar = () => clearTimeout(timer);
   el.addEventListener('pointerdown', () => {
     delete el.dataset.longpress;
+    longPressDisparou = false;
     timer = setTimeout(() => {
+      longPressDisparou = true;
       el.dataset.longpress = '1';
       vibrar(25);
       acao();
@@ -1052,43 +1072,42 @@ function limparErroNome() {
   $('#novo-erro').hidden = true;
 }
 
-/* Ao editar, o campo do nome ocupa o lugar do título (ver .is-editando no CSS). */
-function modoEdicaoSheet(editando) {
-  $('#sheet-novo').classList.toggle('is-editando', editando);
-  $('#sheet-title').hidden = editando;
-  $('#novo-nome-label').classList.toggle('sr-only', editando);
+let roletaPadraoReps = null;
+let roletaPadraoCarga = null;
+
+/* Os padrões do sheet saem das roletas; sem mexer nelas, nada muda no padrão salvo. */
+function prepararSheetExercicio(nome) {
+  const padrao = nome ? padraoDe(nome) : { reps: null, carga: null };
+  estado.padraoSheet = { reps: padrao.reps, carga: padrao.carga };
+  $('#sheet-badge').dataset.dia = estado.dia;
+  $('#novo-nome').value = nome || '';
+  $('#sheet-salvar').disabled = !nome;
+  limparErroNome();
+  mostrarSheet($('#sheet-novo'));
+  roletaPadraoReps.definir(padrao.reps ?? REPS_PADRAO);
+  roletaPadraoCarga.definir(padrao.carga);
 }
 
+function lerPadraoDoSheet() {
+  return { reps: estado.padraoSheet.reps, carga: estado.padraoSheet.carga };
+}
+
+/* Sem foco automático: no iPhone, focar um campo que ainda está deslizando para dentro da
+   tela travava a digitação. O campo do nome é grande e fica no alto, longe do teclado. */
 function abrirSheet() {
   estado.editando = null;
-  modoEdicaoSheet(false);
-  $('#sheet-eyebrow').textContent = `Adicionar · ${NOMES_TREINO[estado.dia]}`;
   $('#sheet-title').textContent = 'Novo exercício';
   $('#sheet-salvar').textContent = 'Adicionar';
   $('#sheet-remover').hidden = true;
-  const input = $('#novo-nome');
-  input.value = '';
-  $('#padrao-reps').value = '';
-  $('#padrao-carga').value = '';
-  limparErroNome();
-
-  mostrarSheet();
-  input.focus({ preventScroll: true });
+  prepararSheetExercicio(null);
 }
 
 function abrirEdicao(nome) {
   estado.editando = nome;
-  modoEdicaoSheet(true);
-  $('#sheet-eyebrow').textContent = `Editar · ${NOMES_TREINO[estado.dia]}`;
   $('#sheet-title').textContent = 'Editar exercício';
   $('#sheet-salvar').textContent = 'Salvar';
   $('#sheet-remover').hidden = false;
-  $('#novo-nome').value = nome;
-  const padrao = padraoDe(nome);
-  $('#padrao-reps').value = padrao.reps ?? '';
-  $('#padrao-carga').value = padrao.carga == null ? '' : fmtKg(padrao.carga);
-  limparErroNome();
-  mostrarSheet();
+  prepararSheetExercicio(nome);
 }
 
 /* O nome é a identidade do exercício: renomeia em todos os dias, no cache e no servidor. */
@@ -1145,6 +1164,7 @@ function mostrarSheet(sheet = $('#sheet-novo')) {
   document.body.classList.add('sheet-aberto');
   document.querySelectorAll('.view').forEach((v) => { v.inert = true; });
   $('#tabbar').inert = true;
+  $('#ao-vivo').inert = true;
   ajustarSheetAoTeclado();
 }
 
@@ -1161,6 +1181,7 @@ function fecharSheet() {
   document.body.classList.remove('sheet-aberto');
   document.querySelectorAll('.view').forEach((v) => { v.inert = false; });
   $('#tabbar').inert = !ABAS.has(estado.tela);
+  $('#ao-vivo').inert = false;
   clearTimeout(timerSheet);
   timerSheet = setTimeout(() => {
     fundo.hidden = true;
@@ -1177,6 +1198,7 @@ function ligarArrasteSheet(grab = $('#sheet-grab'), sheet = $('#sheet-novo')) {
 
   grab.addEventListener('pointerdown', (e) => {
     if (arraste) return;   // um segundo dedo não rouba o arraste
+    if (e.target.closest('button, input')) return;   // os botões do cabeçalho continuam tocáveis
     // Parte de onde o sheet está na tela, mesmo que ainda esteja animando.
     const base = new DOMMatrix(getComputedStyle(sheet).transform).m42;
     arraste = { id: e.pointerId, inicio: e.clientY, base, y: base, amostraY: base, amostraT: e.timeStamp, veloc: 0 };
@@ -1240,7 +1262,8 @@ function adicionarExercicio(nomeBruto) {
 function ajustarSheetAoTeclado() {
   const vv = window.visualViewport;
   const sheet = sheetAberto;
-  if (!vv || !sheet || sheet.hidden) return;
+  // A folha de página inteira fica presa no alto: o teclado só cobre o vazio de baixo.
+  if (!vv || !sheet || sheet.hidden || sheet.classList.contains('sheet-pagina')) return;
   const encoberto = window.innerHeight - vv.height - vv.offsetTop;
   sheet.style.bottom = encoberto > 0 ? `${encoberto}px` : '';
   sheet.style.maxHeight = `${vv.height}px`;
@@ -1256,59 +1279,28 @@ let timerFeedback = null;
 
 function abrirExercicio(nome) {
   estado.exercicio = nome;
-  estado.diaVerEx = estado.diaSel && estado.diaSel !== hojeChave() ? estado.diaSel : null;
   const ultima = ultimaSerieDe(nome);
   const padrao = padraoDe(nome);
   estado.reps = padrao.reps ?? (ultima ? ultima.repeticoes : REPS_PADRAO);
   estado.carga = padrao.carga ?? (ultima ? ultima.carga_kg : null);
-  estado.semCarga = padrao.carga == null && ultima ? ultima.carga_kg == null : false;
+  estado.semCarga = estado.carga == null;
   vibrar(8);
   irPara('exercicio');
 }
 
-function montarGradeReps() {
-  const grid = $('#reps-grid');
-  for (let v = 10; v <= 15; v++) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'rep-btn';
-    b.textContent = v;
-    b.dataset.reps = v;
-    b.setAttribute('aria-label', `${v} repetições`);
-    grid.appendChild(b);
-  }
-  grid.addEventListener('click', (e) => {
-    const b = e.target.closest('.rep-btn');
-    if (!b) return;
-    estado.reps = Number(b.dataset.reps);
-    vibrar(6);
-    renderControles();
-  });
+let roletaReps = null;
+let roletaCarga = null;
+
+/* As roletas mostram os valores do estado; chamado ao abrir o exercício e ao desfazer. */
+function posicionarRoletas() {
+  roletaReps.definir(estado.reps);
+  roletaCarga.definir(cargaAtual());
 }
 
 function renderControles() {
-  // Reps
-  $('#reps-val').textContent = estado.reps;
-  document.querySelectorAll('.rep-btn').forEach((b) => {
-    b.setAttribute('aria-pressed', String(Number(b.dataset.reps) === estado.reps));
-  });
-
-  // Carga
-  const input = $('#carga-input');
-  if (document.activeElement !== input) {
-    input.value = estado.semCarga || estado.carga == null ? '' : fmtKg(estado.carga);
-  }
-  input.placeholder = estado.semCarga ? '—' : '0';
-  // O campo acompanha o número para "65 kg" ficar centralizado no conjunto.
-  input.style.width = `${Math.max(input.value.length, 1) + 0.4}ch`;
-  $('#carga-row').classList.toggle('is-off', estado.semCarga);
-  $('#btn-sem-carga').setAttribute('aria-pressed', String(estado.semCarga));
-
-  // Botão principal
-  const feitas = seriesHoje(estado.dia, estado.exercicio);
   const cta = $('#btn-registrar');
   if (!cta.classList.contains('is-done')) {
-    $('#cta-main').textContent = `Registrar série ${feitas.length + 1}`;
+    $('#cta-main').textContent = 'Registrar série';
     $('#cta-sub').textContent = '· ' + fmtSerie(estado.reps, cargaAtual());
   }
 }
@@ -1317,16 +1309,23 @@ function cargaAtual() {
   return estado.semCarga ? null : estado.carga;
 }
 
-/* Anel em segmentos: azul = feitas, amarelo = a série atual, escuro = as próximas. */
-function renderAnel(feitas) {
+/* Anel em segmentos: começa todo cinza e cada série feita pinta um segmento com a cor do
+   treino. Sempre sobra um cinza, o da próxima. A série recém-registrada se desenha. */
+function renderAnel(feitas, animarNova) {
   const total = Math.max(4, feitas + 1);
   const vao = 4;   // espaço entre segmentos, em % da volta
+  const tam = 100 / total - vao;
+  const seg = (i, classe) => `<circle class="${classe}" cx="60" cy="60" r="55" pathLength="100" stroke-dasharray="${tam} ${100 - tam}" stroke-dashoffset="${-(i * 100 / total + vao / 2)}"/>`;
   const anel = $('#serie-anel');
-  anel.innerHTML = Array.from({ length: total }, (_, i) => {
-    const tam = 100 / total - vao;
-    const classe = i < feitas ? 'is-feita' : i === feitas ? 'is-atual' : '';
-    return `<circle class="${classe}" cx="60" cy="60" r="55" pathLength="100" stroke-dasharray="${tam} ${100 - tam}" stroke-dashoffset="${-(i * 100 / total + vao / 2)}"/>`;
-  }).join('');
+  anel.innerHTML = Array.from({ length: total }, (_, i) => seg(i, 'is-vazia')).join('')
+    + Array.from({ length: feitas }, (_, i) => seg(i, 'is-feita')).join('');
+  $('.anel-wrap').dataset.dia = estado.dia;
+  if (animarNova && feitas && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    anel.lastElementChild.animate(
+      [{ strokeDasharray: `0 100` }, { strokeDasharray: `${tam} ${100 - tam}` }],
+      { duration: 420, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }
+    );
+  }
 }
 
 function renderExercicio({ animarNova = false } = {}) {
@@ -1334,36 +1333,26 @@ function renderExercicio({ animarNova = false } = {}) {
   $('#ex-back-label').textContent = NOMES_TREINO[estado.dia];
 
   const feitas = seriesHoje(estado.dia, estado.exercicio);
-  $('#serie-num').textContent = feitas.length + 1;
-  renderAnel(feitas.length);
-
-  // O número e o anel são sempre de hoje; "Feitas" pode mostrar outro dia deste exercício.
-  const hoje = hojeChave();
-  const chaveVer = estado.diaVerEx ?? hoje;
-  const vendo = chaveVer === hoje ? feitas : seriesDoDia(estado.dia, estado.exercicio, chaveVer);
-  $('#feitas-titulo').textContent = chaveVer === hoje ? 'Feitas hoje' : `Feitas em ${dataCurtinha(chaveVer)}`;
-  const datas = [...new Set(cache.filter((s) => s.dia_treino === estado.dia && s.exercicio === estado.exercicio).map((s) => chaveData(s.criado_em)))].sort();
-  estado.feitasAnt = datas.filter((k) => k < chaveVer).pop() ?? null;
-  estado.feitasProx = chaveVer === hoje ? null : datas.find((k) => k > chaveVer && k < hoje) ?? hoje;
-  $('#feitas-ant').hidden = !estado.feitasAnt;
-  $('#feitas-prox').hidden = !estado.feitasProx;
+  $('#serie-num').textContent = feitas.length;
+  $('#serie-num').setAttribute('aria-label', `${feitas.length} ${feitas.length === 1 ? 'série feita' : 'séries feitas'} hoje`);
+  renderAnel(feitas.length, animarNova);
 
   const pend = idsPendentes();
   const chips = $('#feitas-chips');
   chips.innerHTML = '';
   const chaveNova = animarNova && feitas.length ? chaveGrupo(feitas[feitas.length - 1]) : null;
   let chipNovo = null;
-  agruparSeries(vendo).forEach((grupo) => {
+  agruparSeries(feitas).forEach((grupo) => {
     const c = criarChipSerie(grupo, 'chip');
     if (c.dataset.chave === chaveNova) { c.classList.add('is-new'); chipNovo = c; }
     if (grupo.some((s) => pend.has(s.id))) c.title = 'Aguardando envio';
     chips.appendChild(c);
   });
-  chips.scrollLeft = chipNovo ? chipNovo.offsetLeft - 16 : chaveVer === hoje ? chips.scrollWidth : 0;
+  chips.scrollLeft = chipNovo ? chipNovo.offsetLeft - 16 : chips.scrollWidth;
 
-  $('#feitas-vazio').hidden = vendo.length > 0;
-  $('#feitas-vazio').textContent = chaveVer === hoje ? 'Nenhuma série ainda. Escolha as reps e registre.' : 'Nenhuma série neste dia.';
-  $('#btn-desfazer').hidden = chaveVer !== hoje || feitas.length === 0;
+  $('#feitas-vazio').hidden = feitas.length > 0;
+  $('#feitas-vazio').textContent = 'Nenhuma série ainda. Gire as roletas e registre.';
+  $('#btn-desfazer').hidden = feitas.length === 0;
   renderControles();
 }
 
@@ -1372,9 +1361,8 @@ function registrarSerie() {
   travaRegistro = true;
   setTimeout(() => { travaRegistro = false; }, 450);
 
-  // Garante que um valor digitado no campo de carga seja usado
-  const input = $('#carga-input');
-  if (document.activeElement === input) { input.blur(); }
+  // Esqueceu de começar o treino: a primeira série já liga o cronômetro.
+  if (!treinoAtivo()) comecarTreino(estado.dia);
 
   const feitas = seriesHoje(estado.dia, estado.exercicio);
 
@@ -1393,10 +1381,10 @@ function registrarSerie() {
   gravarCache();
   enfileirarInsert(serie);
 
-  estado.diaVerEx = null;   // registrar sempre leva de volta para hoje
   vibrar(18);
   feedbackRegistro(serie);
   renderExercicio({ animarNova: true });
+  atualizarAoVivo();
   processarFila();
 }
 
@@ -1445,6 +1433,8 @@ function desfazerUltima() {
     estado.carga = ultima.carga_kg ?? estado.carga;
     estado.semCarga = ultima.carga_kg == null;
     renderExercicio();
+    posicionarRoletas();
+    atualizarAoVivo();
     processarFila();
   };
 
@@ -1454,41 +1444,142 @@ function desfazerUltima() {
 }
 
 function ligarControlesExercicio() {
-  montarGradeReps();
-
-  $('#reps-menos').addEventListener('click', () => { estado.reps = Math.max(1, estado.reps - 1); vibrar(5); renderControles(); });
-  $('#reps-mais').addEventListener('click', () => { estado.reps = Math.min(99, estado.reps + 1); vibrar(5); renderControles(); });
-
-  const passo = 2.5;
-  $('#carga-menos').addEventListener('click', () => {
-    estado.semCarga = false;
-    estado.carga = Math.max(0, (estado.carga ?? 0) - passo);
-    vibrar(5); renderControles();
+  roletaReps = criarRoleta($('#roleta-reps'), {
+    valores: VALORES_REPS, fmt: String, unid: 'reps', rotulo: 'Repetições',
+    aoMudar: (v) => { estado.reps = v; renderControles(); },
   });
-  $('#carga-mais').addEventListener('click', () => {
-    estado.semCarga = false;
-    estado.carga = (estado.carga ?? 0) + passo;
-    vibrar(5); renderControles();
+  roletaCarga = criarRoleta($('#roleta-carga'), {
+    valores: VALORES_CARGA, fmt: fmtCargaRoleta, unid: 'kg', rotulo: 'Carga em kg',
+    aoMudar: (v) => { estado.carga = v; estado.semCarga = v == null; renderControles(); },
   });
-  $('#btn-sem-carga').addEventListener('click', () => {
-    estado.semCarga = !estado.semCarga;
-    vibrar(5); renderControles();
+  roletaPadraoReps = criarRoleta($('#roleta-padrao-reps'), {
+    valores: VALORES_REPS, fmt: String, unid: 'reps', rotulo: 'Repetições padrão',
+    aoMudar: (v) => { estado.padraoSheet.reps = v; },
   });
-
-  const input = $('#carga-input');
-  input.addEventListener('focus', () => { if (estado.semCarga) { estado.semCarga = false; renderControles(); } input.select(); });
-  input.addEventListener('input', () => { estado.carga = lerNumero(input.value); renderControles(); });
-  input.addEventListener('blur', () => { estado.carga = lerNumero(input.value); renderControles(); });
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); });
+  roletaPadraoCarga = criarRoleta($('#roleta-padrao-carga'), {
+    valores: VALORES_CARGA, fmt: fmtCargaRoleta, unid: 'kg', rotulo: 'Carga padrão em kg',
+    aoMudar: (v) => { estado.padraoSheet.carga = v; },
+  });
 
   $('#btn-registrar').addEventListener('click', registrarSerie);
   $('#btn-desfazer').addEventListener('click', desfazerUltima);
-  $('#feitas-ant').addEventListener('click', () => { estado.diaVerEx = estado.feitasAnt; vibrar(5); renderExercicio(); });
-  $('#feitas-prox').addEventListener('click', () => {
-    estado.diaVerEx = estado.feitasProx === hojeChave() ? null : estado.feitasProx;
-    vibrar(5);
-    renderExercicio();
-  });
+}
+
+
+/* =====================================================================
+   4d2. TREINO EM ANDAMENTO
+   "Começar treino" liga um cronômetro que aparece em todas as telas, junto com o volume
+   somado até agora. Nas abas fica numa cápsula acima da barra; dentro do treino, no
+   lugar do título. Fica guardado no aparelho: fechar o app não zera o tempo.
+   ===================================================================== */
+
+const LIMITE_TREINO = 5 * 3600000;   // esquecido ligado por mais de 5 h: encerra sozinho
+let timerAoVivo = null;
+
+function treinoAtivo() {
+  const a = store.ler(CHAVES.ativo, null);
+  if (!a) return null;
+  if (Date.now() - Date.parse(a.inicio) > LIMITE_TREINO) { store.gravar(CHAVES.ativo, null); return null; }
+  return a;
+}
+
+const seriesDoAtivo = (a) => cache.filter((s) => s.dia_treino === a.dia && s.criado_em >= a.inicio);
+
+function fmtCrono(ms) {
+  const t = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  return h ? `${h}:${pad2(m)}:${pad2(t % 60)}` : `${m}:${pad2(t % 60)}`;
+}
+
+function comecarTreino(dia) {
+  store.gravar(CHAVES.ativo, { dia, inicio: new Date().toISOString() });
+  vibrar(18);
+  atualizarAoVivo({ entrar: true });
+  if (estado.tela === 'treino') renderBotaoTreino();
+}
+
+let timerFimTreino = null;
+
+function finalizarTreino() {
+  const a = treinoAtivo();
+  if (!a) return;
+  const series = seriesDoAtivo(a);
+  const tempo = Date.now() - Date.parse(a.inicio);
+  store.gravar(CHAVES.ativo, null);
+  vibrar(25);
+  atualizarAoVivo();
+
+  // O botão mostra o resumo por um instante antes de voltar a "Começar treino".
+  const btn = $('#btn-treino');
+  btn.classList.remove('is-ativo');
+  btn.classList.add('is-fim');
+  const min = Math.max(1, Math.round(tempo / 60000));
+  const main = $('#btn-treino-main');
+  main.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span></span>';
+  main.lastChild.textContent = `${min} min · ${fmtVolume(volumeDe(series))}`;
+  main.animate([{ opacity: 0, filter: 'blur(4px)' }, { opacity: 1, filter: 'blur(0)' }], { duration: 200, easing: 'ease' });
+  $('#anuncio').textContent = `Treino finalizado: ${min} minutos, ${fmtVolume(volumeDe(series))}`;
+  clearTimeout(timerFimTreino);
+  timerFimTreino = setTimeout(() => { btn.classList.remove('is-fim'); renderBotaoTreino(); }, 1800);
+}
+
+function renderBotaoTreino() {
+  const btn = $('#btn-treino');
+  if (btn.classList.contains('is-fim')) return;
+  const a = treinoAtivo();
+  const aqui = a && a.dia === estado.dia;
+  btn.classList.toggle('is-ativo', !!aqui);
+  const main = $('#btn-treino-main');
+  main.innerHTML = aqui
+    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor" stroke="none"/></svg><span>Finalizar treino</span>'
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.8v12.4a1 1 0 0 0 1.5.86l10-6.2a1 1 0 0 0 0-1.72l-10-6.2A1 1 0 0 0 8 5.8z" fill="currentColor" stroke="none"/></svg><span>Começar treino</span>';
+}
+
+function tickAoVivo() {
+  const a = treinoAtivo();
+  if (!a) { atualizarAoVivo(); return; }
+  $('#ao-vivo-tempo').textContent = fmtCrono(Date.now() - Date.parse(a.inicio));
+}
+
+function atualizarAoVivo({ entrar = false } = {}) {
+  const a = treinoAtivo();
+  const el = $('#ao-vivo');
+  const estava = document.body.classList.contains('treino-ativo');
+  document.body.classList.toggle('treino-ativo', !!a);
+  if (!a) {
+    clearInterval(timerAoVivo);
+    timerAoVivo = null;
+    if (estava && !el.hidden) {
+      el.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.94)' }], { duration: 160, easing: 'ease-out' })
+        .finished.then(() => { if (!treinoAtivo()) el.hidden = true; }).catch(() => {});
+    } else el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+  $('#ao-vivo-ic').dataset.dia = a.dia;
+  const series = seriesDoAtivo(a);
+  const vol = $('#ao-vivo-vol');
+  const txt = fmtVolume(volumeDe(series));
+  if (vol.textContent !== txt) {
+    vol.textContent = txt;
+    if (!entrar && estava) vol.animate([{ opacity: 0, filter: 'blur(4px)' }, { opacity: 1, filter: 'blur(0)' }], { duration: 220, easing: 'ease' });
+  }
+  el.setAttribute('aria-label', `${NOMES_TREINO[a.dia]} em andamento, ${txt}. Abrir treino`);
+  tickAoVivo();
+  if (!timerAoVivo) timerAoVivo = setInterval(tickAoVivo, 1000);
+  if (entrar && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    el.animate([{ opacity: 0, transform: 'scale(0.92)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+  }
+}
+
+/* Nas abas, tocar na cápsula abre o treino em andamento. */
+function abrirTreinoAtivo() {
+  const a = treinoAtivo();
+  if (!a || !ABAS.has(estado.tela)) return;
+  estado.dia = a.dia;
+  vibrar(8);
+  irPara('treino');
 }
 
 
@@ -1717,7 +1808,9 @@ function renderHistorico() {
       head.setAttribute('aria-expanded', String(aberto));
       corpo.hidden = !aberto;
       if (aberto) preencherTreinoHistorico(corpo, porEx, k);
+      ligarLongPress(head, () => abrirEdicaoDia(k, dia));
       head.addEventListener('click', () => {
+        if (head.dataset.longpress) { delete head.dataset.longpress; return; }
         const abrir = !estado.histAbertos.has(chave);
         if (abrir) { estado.histAbertos.add(chave); preencherTreinoHistorico(corpo, porEx, k); }
         else estado.histAbertos.delete(chave);
@@ -1746,7 +1839,133 @@ function renderHistorico() {
   }
 }
 
+/* ---------- Editar um treino da Linha do tempo ----------
+   Segurar o treino de um dia abre uma folha com as séries dele. Tocar numa série abre as
+   roletas para corrigir reps e carga; a lixeira tira a série. Nada vai para o servidor
+   antes de "Salvar"; "Cancelar" (ou arrastar para baixo) descarta tudo. */
+let rascunhoDia = null;
+
+function abrirEdicaoDia(k, dia) {
+  const series = cache.filter((s) => s.dia_treino === dia && chaveData(s.criado_em) === k)
+    .sort((a, b) => a.criado_em.localeCompare(b.criado_em) || a.numero_serie - b.numero_serie);
+  if (!series.length) return;
+  rascunhoDia = { k, dia, series: series.map((s) => ({ ...s })), removidos: new Set(), aberta: null, mudou: false };
+  $('#dia-badge').dataset.dia = dia;
+  $('#dia-nome').textContent = NOMES_TREINO[dia];
+  $('#dia-data').textContent = capitalizar(dataCurta(parseChave(k)));
+  renderListaDia();
+  mostrarSheet($('#sheet-dia'));
+  $('#sheet-dia').scrollTop = 0;
+}
+
+const seriesVivasDia = () => rascunhoDia.series.filter((s) => !rascunhoDia.removidos.has(s.id));
+
+function atualizarTotaisDia() {
+  $('#dia-vol').textContent = fmtVolume(volumeDe(seriesVivasDia()));
+  $('#dia-lista').querySelectorAll('.dia-ex').forEach((bloco) => {
+    const doEx = seriesVivasDia().filter((s) => s.exercicio === bloco.dataset.ex);
+    bloco.querySelector('.dia-ex-vol').textContent = volumeDe(doEx) ? fmtVolume(volumeDe(doEx)) : '';
+  });
+  $('#dia-salvar').disabled = !rascunhoDia.mudou;
+}
+
+function renderListaDia() {
+  const lista = $('#dia-lista');
+  lista.innerHTML = '';
+  const porEx = new Map();
+  seriesVivasDia().forEach((s) => {
+    if (!porEx.has(s.exercicio)) porEx.set(s.exercicio, []);
+    porEx.get(s.exercicio).push(s);
+  });
+  porEx.forEach((series, nome) => {
+    const bloco = document.createElement('section');
+    bloco.className = 'dia-ex';
+    bloco.dataset.ex = nome;
+    bloco.innerHTML = '<div class="dia-ex-head"><strong></strong><b class="dia-ex-vol"></b></div>';
+    bloco.querySelector('strong').textContent = nome;
+    series.sort((a, b) => a.numero_serie - b.numero_serie).forEach((s, i) => {
+      const linha = document.createElement('div');
+      linha.className = 'dia-serie' + (rascunhoDia.aberta === s.id ? ' is-aberta' : '');
+      linha.innerHTML = `
+        <button type="button" class="dia-serie-linha" aria-expanded="${rascunhoDia.aberta === s.id}">
+          <span class="dia-serie-n">${i + 1}</span>
+          <span class="dia-serie-val"></span>
+          <svg class="dia-serie-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+        </button>`;
+      const val = linha.querySelector('.dia-serie-val');
+      val.textContent = fmtSerie(s.repeticoes, s.carga_kg);
+      linha.querySelector('.dia-serie-linha').addEventListener('click', () => {
+        rascunhoDia.aberta = rascunhoDia.aberta === s.id ? null : s.id;
+        vibrar(5);
+        renderListaDia();
+      });
+      if (rascunhoDia.aberta === s.id) {
+        const ed = document.createElement('div');
+        ed.className = 'dia-serie-edit';
+        ed.innerHTML = '<div class="roletas"><div></div><div></div></div><button type="button" class="dia-serie-lixo" aria-label="Remover esta série"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button>';
+        linha.appendChild(ed);
+        const [cReps, cCarga] = ed.querySelectorAll('.roletas > div');
+        const mudou = () => { rascunhoDia.mudou = true; val.textContent = fmtSerie(s.repeticoes, s.carga_kg); atualizarTotaisDia(); };
+        const rReps = criarRoleta(cReps, { valores: VALORES_REPS, fmt: String, unid: 'reps', rotulo: 'Repetições', aoMudar: (v) => { s.repeticoes = v; mudou(); } });
+        const rCarga = criarRoleta(cCarga, { valores: VALORES_CARGA, fmt: fmtCargaRoleta, unid: 'kg', rotulo: 'Carga em kg', aoMudar: (v) => { s.carga_kg = v; mudou(); } });
+        ed.querySelector('.dia-serie-lixo').addEventListener('click', () => {
+          vibrar(12);
+          rascunhoDia.removidos.add(s.id);
+          rascunhoDia.aberta = null;
+          rascunhoDia.mudou = true;
+          const sair = linha.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(0.97)' }], { duration: 150, easing: 'ease-out', fill: 'forwards' });
+          sair.finished.then(renderListaDia).catch(renderListaDia);
+        });
+        bloco.appendChild(linha);
+        requestAnimationFrame(() => { rReps.definir(s.repeticoes); rCarga.definir(s.carga_kg); });
+        return;
+      }
+      bloco.appendChild(linha);
+    });
+    lista.appendChild(bloco);
+  });
+  if (!porEx.size) {
+    lista.innerHTML = '<p class="empty">Todas as séries deste treino vão sair ao salvar.</p>';
+  }
+  atualizarTotaisDia();
+}
+
+/* Grava o rascunho: séries tiradas saem, as que ficaram são renumeradas por exercício
+   (S1, S2…) e só as que mudaram vão para a fila. */
+function salvarEdicaoDia() {
+  if (!rascunhoDia || !rascunhoDia.mudou) { fecharSheet(); return; }
+  const original = new Map(cache.map((s) => [s.id, s]));
+  rascunhoDia.removidos.forEach((id) => enfileirarDelete(id));
+  cache = cache.filter((s) => !rascunhoDia.removidos.has(s.id));
+
+  const porEx = new Map();
+  seriesVivasDia().forEach((s) => {
+    if (!porEx.has(s.exercicio)) porEx.set(s.exercicio, []);
+    porEx.get(s.exercicio).push(s);
+  });
+  porEx.forEach((series) => {
+    series.sort((a, b) => a.numero_serie - b.numero_serie).forEach((s, i) => {
+      const o = original.get(s.id);
+      if (!o) return;
+      const novo = { repeticoes: s.repeticoes, carga_kg: s.carga_kg, numero_serie: i + 1 };
+      if (o.repeticoes === novo.repeticoes && o.carga_kg === novo.carga_kg && o.numero_serie === novo.numero_serie) return;
+      Object.assign(o, novo);
+      enfileirarUpsert(o);
+    });
+  });
+  gravarCache();
+  vibrar(15);
+  rascunhoDia = null;
+  fecharSheet();
+  renderHistorico();
+  atualizarAoVivo();
+  processarFila();
+}
+
 function ligarHistorico() {
+  $('#dia-cancelar').addEventListener('click', fecharSheet);
+  $('#dia-salvar').addEventListener('click', salvarEdicaoDia);
+  ligarArrasteSheet($('#dia-grab'), $('#sheet-dia'));
   $('#filtro-dia').addEventListener('change', (e) => {
     estado.filtroDia = e.target.value;
     vibrar(5);
@@ -2380,13 +2599,15 @@ function mostrar(tela, { animar = true } = {}) {
   });
 
   estado.tela = tela;
+  document.body.dataset.tela = tela;
   entrando.hidden = false;
-  if (tela === 'inicio') { estado.diaSel = null; estado.semanaDesl = 0; renderInicio(); }
+  if (tela === 'inicio') renderInicio();
   if (tela === 'treino') renderTreino();
-  if (tela === 'exercicio') renderExercicio();
+  if (tela === 'exercicio') { renderExercicio(); posicionarRoletas(); }
   if (tela === 'historico') renderHistorico();
   if (tela === 'graficos') renderGraficos();
   atualizarSync();
+  atualizarAoVivo();
 
   const tabbar = $('#tabbar');
   tabbar.classList.toggle('is-off', !ABAS.has(tela));
@@ -2481,6 +2702,12 @@ function iniciar() {
 
   // Novo exercício
   $('#btn-novo-ex').addEventListener('click', abrirSheet);
+  $('#btn-treino').addEventListener('click', () => {
+    const a = treinoAtivo();
+    if (a && a.dia === estado.dia) finalizarTreino();
+    else comecarTreino(estado.dia);
+  });
+  $('#ao-vivo').addEventListener('click', abrirTreinoAtivo);
   $('#sheet-cancelar').addEventListener('click', fecharSheet);
   $('#sheet-backdrop').addEventListener('click', fecharSheet);
   $('#sheet-remover').addEventListener('click', () => removerExercicioDoDia(estado.editando));
@@ -2490,7 +2717,10 @@ function iniciar() {
     if (estado.editando) salvarEdicao(nome);
     else adicionarExercicio(nome);
   });
-  $('#novo-nome').addEventListener('input', limparErroNome);
+  $('#novo-nome').addEventListener('input', () => {
+    limparErroNome();
+    $('#sheet-salvar').disabled = !normalizarNome($('#novo-nome').value);
+  });
   ligarArrasteSheet();
   ligarFiltroGraficos();
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheetAberto) fecharSheet(); });
