@@ -651,19 +651,40 @@ button.seletor-periodo { height: 34px; justify-self: center; padding: 0 12px; bo
 .gr-mini { width: 56px; height: 22px; stroke: none; }
 .gr-resumo .gr-grade { padding: 2px 0 14px; }
 
-.hist-date { margin: 24px 0 12px; display: flex; align-items: center; gap: 12px; font-size: inherit; font-weight: inherit; }
-.hist-date-num { font-weight: 500; font-size: 36px; line-height: 1; font-variant-numeric: tabular-nums; }
-.hist-date-txt { display: flex; flex-direction: column; }
-.hist-date-txt strong { font-size: 16px; font-weight: 500; }
-.hist-date-txt span { font-size: 13px; color: var(--muted); }
+/* Linha do tempo: uma linha vertical à esquerda que liga os dias, do futuro (some no alto) ao passado. */
+#hist-list { position: relative; padding-left: 30px; }
+#hist-list:not(:empty)::before {
+  content: ""; position: absolute; left: 11px; top: -6px; bottom: 0; width: 2px; border-radius: 2px;
+  background: linear-gradient(to bottom, transparent, rgba(255, 255, 255, 0.2) 48px);
+}
+#hist-list > * { position: relative; }
+.hist-mes { margin: 30px 0 4px; font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
+.hist-mes:first-child { margin-top: 18px; }
+.hist-hoje { margin: 12px 0 4px; font-size: 17px; font-weight: 500; color: var(--accent); }
+.hist-hoje::before, .hist-date::before, .hist-folga::before {
+  content: ""; position: absolute; top: 50%; border-radius: 50%; transform: translateY(-50%);
+}
+.hist-hoje::before { left: -25px; width: 10px; height: 10px; background: var(--bg); box-shadow: 0 0 0 3px var(--accent); }
+.hist-folga {
+  height: 28px; display: flex; align-items: center; gap: 8px;
+  font-size: 15px; color: var(--text-2); font-variant-numeric: tabular-nums;
+}
+.hist-folga::before { left: -22px; width: 6px; height: 6px; background: rgba(255, 255, 255, 0.35); }
+.hist-folga-num { min-width: 22px; font-weight: 500; }
+.hist-folga.is-longa { height: 40px; }
+.hist-date { margin: 16px 0 10px; display: flex; align-items: baseline; gap: 10px; font-size: inherit; font-weight: inherit; }
+.hist-date::before { top: 55%; left: -24px; width: 12px; height: 12px; background: var(--text); }
+.hist-date.is-hoje::before { background: var(--accent); }
+.hist-date-num { font-weight: 700; font-size: 32px; line-height: 1; font-variant-numeric: tabular-nums; }
+.hist-date strong { font-size: 18px; font-weight: 500; }
 
 .hist-group {
   margin-bottom: 12px; border-radius: var(--r-md);
   background: var(--surface);
 }
-.hist-group-head { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px 16px; text-align: left; border-radius: var(--r-md); }
+.hist-group-head { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px 14px 14px 16px; text-align: left; border-radius: var(--r-md); }
 .hist-group-head:active { transform: none; opacity: 0.75; }
-.hist-seta { margin-left: auto; width: 20px; height: 20px; color: var(--muted); transition: transform 200ms var(--ease-out); }
+.hist-seta { flex-shrink: 0; width: 20px; height: 20px; color: var(--muted); transition: transform 200ms var(--ease-out); }
 .hist-group.is-aberto .hist-seta { transform: rotate(180deg); }
 .hist-group-body { padding-bottom: 2px; }
 .hist-badge {
@@ -671,20 +692,21 @@ button.seletor-periodo { height: 34px; justify-self: center; padding: 0 12px; bo
   background: var(--cor); color: #FFFFFF;
   display: grid; place-items: center;
 }
-.hist-group-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hist-group-title { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .hist-group-title strong { font-size: 17px; font-weight: 500; line-height: 1.2; }
-.hist-group-title span { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.hist-group-title span { font-size: 15px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+/* Volume em destaque, com a variação em relação à vez anterior logo abaixo */
+.hist-vol { flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.hist-vol b { font-size: 20px; font-weight: 700; line-height: 1.1; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* Separador recuado, como nas listas do iOS */
 .hist-ex { margin-left: 16px; padding: 12px 16px 14px 0; display: flex; flex-direction: column; gap: 12px; border-top: 1px solid var(--line); }
-.hist-ex-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.hist-ex-head { align-items: flex-start; }
-.hist-ex-nome { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.hist-ex-head strong { font-size: 16px; font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
-.hist-ex-vol { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.hist-ex-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.hist-ex-head strong { font-size: 16px; font-weight: 500; min-width: 0; overflow-wrap: anywhere; padding-top: 2px; }
+.hist-ex .hist-vol b { font-size: 18px; }
 .hist-tag {
   flex-shrink: 0; padding: 3px 8px; border-radius: 999px;
-  background: var(--surface-2); color: var(--muted);
-  font-size: 13px; font-weight: 500; white-space: nowrap;
+  background: var(--surface-2); color: var(--text-2);
+  font-size: 14px; font-weight: 500; white-space: nowrap;
 }
 .hist-tag.is-up { background: var(--ok-bg); color: var(--ok); }
 .hist-tag.is-down { background: rgba(239, 65, 73, 0.18); color: var(--danger); }

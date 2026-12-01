@@ -425,7 +425,7 @@ function partesData(chave) {
   let titulo = capitalizar(data.toLocaleDateString('pt-BR', { weekday: 'long' }));
   if (chave === hojeChave()) titulo = 'Hoje';
   else if (chave === chaveData(ontem)) titulo = 'Ontem';
-  return { dia: d, titulo, sub: data.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }) };
+  return { dia: d, titulo };
 }
 
 function fmtKg(n) {
@@ -1496,48 +1496,65 @@ function ligarControlesExercicio() {
    4e. TELA HISTÓRICO
    ===================================================================== */
 
-/* Volume (reps × kg) de cada exercício em cada dia, comparado com a média das vezes anteriores
-   do mesmo exercício. Devolve "exercício|data" → porcentagem acima (+) ou abaixo (−) da média. */
-function volumeVsMedia() {
-  const porEx = new Map();
+/* Porcentagem de diferença entre o volume de um dia e o da vez anterior. Recebe as séries,
+   a chave de agrupamento de cada uma (exercício ou tipo de treino) e devolve "chave|data" → %. */
+function volumeVsAnterior(chaveDe) {
+  const porChave = new Map();
   cache.forEach((s) => {
     if (s.carga_kg == null) return;
-    if (!porEx.has(s.exercicio)) porEx.set(s.exercicio, new Map());
-    const porData = porEx.get(s.exercicio);
+    const c = chaveDe(s);
+    if (!porChave.has(c)) porChave.set(c, new Map());
+    const porData = porChave.get(c);
     const k = chaveData(s.criado_em);
     porData.set(k, (porData.get(k) ?? 0) + s.repeticoes * s.carga_kg);
   });
 
   const pct = new Map();
-  porEx.forEach((porData, nome) => {
-    let soma = 0, vezes = 0;
+  porChave.forEach((porData, c) => {
+    let anterior = 0;
     [...porData.keys()].sort().forEach((k) => {
       const vol = porData.get(k);
-      if (vezes && soma > 0) pct.set(`${nome}|${k}`, (vol / (soma / vezes) - 1) * 100);
-      if (vol > 0) { soma += vol; vezes += 1; }
+      if (anterior > 0) pct.set(`${c}|${k}`, (vol / anterior - 1) * 100);
+      if (vol > 0) anterior = vol;
     });
   });
   return pct;
 }
+const volumeExVsAnterior = () => volumeVsAnterior((s) => s.exercicio);
+const volumeTreinoVsAnterior = () => volumeVsAnterior((s) => s.dia_treino);
 
-function criarTagMedia(pct) {
+function criarTagVariacao(pct, doQue = 'da última vez') {
   if (pct == null) return null;
   const n = Math.round(pct);
   const tag = document.createElement('span');
   if (n === 0) {
     tag.className = 'hist-tag';
-    tag.textContent = '= média';
-    tag.setAttribute('aria-label', 'Volume igual à média das vezes anteriores');
+    tag.textContent = '= igual';
+    tag.setAttribute('aria-label', `Volume igual ao ${doQue}`);
   } else if (n > 0) {
     tag.className = 'hist-tag is-up';
     tag.textContent = `▲ ${n}%`;
-    tag.setAttribute('aria-label', `Volume ${n}% acima da média das vezes anteriores`);
+    tag.setAttribute('aria-label', `Volume ${n}% maior que o ${doQue}`);
   } else {
     tag.className = 'hist-tag is-down';
     tag.textContent = `▼ ${-n}%`;
-    tag.setAttribute('aria-label', `Volume ${-n}% abaixo da média das vezes anteriores`);
+    tag.setAttribute('aria-label', `Volume ${-n}% menor que o ${doQue}`);
   }
   return tag;
+}
+
+/* Cabeçalho de um exercício: nome à esquerda; volume em destaque e variação à direita. */
+function criarHistEx(nome, volTxt, tag) {
+  const ex = document.createElement('div');
+  ex.className = 'hist-ex';
+  ex.innerHTML = '<div class="hist-ex-head"><strong></strong><span class="hist-vol"><b></b></span></div><div class="hist-sets"></div>';
+  ex.querySelector('strong').textContent = nome;
+  const vol = ex.querySelector('.hist-vol');
+  if (volTxt) vol.querySelector('b').textContent = volTxt;
+  else vol.querySelector('b').remove();
+  if (tag) vol.appendChild(tag);
+  if (!vol.childElementCount) vol.remove();
+  return ex;
 }
 
 function fmtDuracao(series) {
@@ -1552,20 +1569,12 @@ const volumeDe = (series) => series.reduce((t, s) => t + (s.carga_kg == null ? 0
 /* Os exercícios de um treino, na ordem em que foram feitos, cada um com suas séries. */
 function preencherTreinoHistorico(corpo, porEx, k) {
   const pend = idsPendentes();
-  const media = volumeVsMedia();
+  const vsAnt = volumeExVsAnterior();
   corpo.innerHTML = '';
   [...porEx.entries()].reverse().forEach(([nome, series]) => {
     series.sort((a, b) => a.numero_serie - b.numero_serie);
-    const ex = document.createElement('div');
-    ex.className = 'hist-ex';
-    ex.innerHTML = '<div class="hist-ex-head"><span class="hist-ex-nome"><strong></strong><span class="hist-ex-vol"></span></span></div><div class="hist-sets"></div>';
-    ex.querySelector('strong').textContent = nome;
     const vol = volumeDe(series);
-    const volEl = ex.querySelector('.hist-ex-vol');
-    if (vol) volEl.textContent = `Volume ${fmtVolume(vol)}`;
-    else volEl.remove();
-    const tag = criarTagMedia(media.get(`${nome}|${k}`));
-    if (tag) ex.querySelector('.hist-ex-head').appendChild(tag);
+    const ex = criarHistEx(nome, vol ? fmtVolume(vol) : '', criarTagVariacao(vsAnt.get(`${nome}|${k}`)));
     const sets = ex.querySelector('.hist-sets');
     agruparSeries(series).forEach((g) => {
       const el = criarChipSerie(g, 'hist-set');
@@ -1578,8 +1587,19 @@ function preencherTreinoHistorico(corpo, porEx, k) {
   });
 }
 
-/* Todos os dias com treino, do mais recente para o mais antigo. Cada treino aparece fechado
-   (ícone, nome, séries, tempo e volume do dia); tocar abre os exercícios e as séries. */
+const DIA_MS = 86400000;
+const diasEntre = (maisNova, maisVelha) => Math.round((parseChave(maisNova) - parseChave(maisVelha)) / DIA_MS);
+function somarDias(chave, n) { const d = parseChave(chave); d.setDate(d.getDate() + n); return chaveData(d); }
+const nomeMes = (chave) => {
+  const d = parseChave(chave);
+  const mes = capitalizar(d.toLocaleDateString('pt-BR', { month: 'long' }));
+  return d.getFullYear() === new Date().getFullYear() ? mes : `${mes} ${d.getFullYear()}`;
+};
+const diaSemanaCurto = (chave) => parseChave(chave).toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
+
+/* Todos os dias com treino, do mais recente para o mais antigo, presos a uma linha do tempo:
+   os dias sem treino aparecem como marcas na linha e o mês entra uma vez, quando muda.
+   Cada treino aparece fechado (ícone, nome, séries, tempo e volume); tocar abre os exercícios. */
 function renderHistorico() {
   // Vindo da tela inicial com um dia escolhido: esse dia já abre e a lista rola até ele.
   const foco = estado.histFoco;
@@ -1611,17 +1631,66 @@ function renderHistorico() {
     porEx.get(s.exercicio).push(s);
   });
 
+  const vsAnt = volumeTreinoVsAnterior();
   const frag = document.createDocumentFragment();
+  const hoje = hojeChave();
   let alvo = null;
+  let mesAtual = null;
 
-  porData.forEach((porDia, k) => {
+  const marcarMes = (k) => {
+    const m = k.slice(0, 7);
+    if (m === mesAtual) return;
+    mesAtual = m;
+    const el = document.createElement('div');
+    el.className = 'hist-mes';
+    el.textContent = nomeMes(k);
+    frag.appendChild(el);
+  };
+
+  // Dias sem treino entre duas datas (exclusive): um por um até uma semana; mais que isso, resumido.
+  const folgas = (maisNova, maisVelha) => {
+    const n = diasEntre(maisNova, maisVelha) - 1;
+    if (n <= 0) return;
+    if (n > 7) {
+      marcarMes(somarDias(maisNova, -1));
+      const el = document.createElement('div');
+      el.className = 'hist-folga is-longa';
+      el.textContent = `${n} dias sem treino`;
+      frag.appendChild(el);
+      return;
+    }
+    for (let i = 1; i <= n; i++) {
+      const k = somarDias(maisNova, -i);
+      marcarMes(k);
+      const el = document.createElement('div');
+      el.className = 'hist-folga';
+      el.innerHTML = '<span class="hist-folga-num"></span><span></span>';
+      el.firstChild.textContent = parseChave(k).getDate();
+      el.lastChild.textContent = diaSemanaCurto(k);
+      frag.appendChild(el);
+    }
+  };
+
+  const datas = [...porData.keys()];
+  // Hoje sempre no topo da linha: dá a noção de quanto tempo passou desde o último treino.
+  if (datas.length && datas[0] !== hoje) {
+    marcarMes(hoje);
+    const el = document.createElement('div');
+    el.className = 'hist-hoje';
+    el.textContent = 'Hoje';
+    frag.appendChild(el);
+    folgas(hoje, datas[0]);
+  }
+
+  datas.forEach((k, i) => {
+    const porDia = porData.get(k);
+    marcarMes(k);
     const partes = partesData(k);
     const h = document.createElement('h2');
-    h.className = 'hist-date';
-    h.innerHTML = '<span class="hist-date-num"></span><span class="hist-date-txt"><strong></strong><span></span></span>';
+    h.className = 'hist-date' + (k === hoje ? ' is-hoje' : '');
+    h.innerHTML = '<span class="hist-date-num"></span><strong></strong>';
     h.querySelector('.hist-date-num').textContent = partes.dia;
     h.querySelector('strong').textContent = partes.titulo;
-    h.querySelector('.hist-date-txt span').textContent = partes.sub;
     frag.appendChild(h);
     if (k === foco) alvo = h;
 
@@ -1631,7 +1700,6 @@ function renderHistorico() {
       const duracao = fmtDuracao(doTreino);
       if (duracao) meta.push(duracao);
       const volume = volumeDe(doTreino);
-      if (volume) meta.push(fmtVolume(volume));
 
       const chave = `${k}|${dia}`;
       const aberto = estado.histAbertos.has(chave);
@@ -1641,6 +1709,7 @@ function renderHistorico() {
         <button type="button" class="hist-group-head">
           <span class="hist-badge" aria-hidden="true"></span>
           <span class="hist-group-title"><strong></strong><span></span></span>
+          <span class="hist-vol"></span>
           <svg class="hist-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
         </button>
         <div class="hist-group-body"></div>`;
@@ -1648,7 +1717,14 @@ function renderHistorico() {
       const corpo = grupo.querySelector('.hist-group-body');
       grupo.querySelector('.hist-badge').dataset.dia = dia;
       grupo.querySelector('strong').textContent = NOMES_TREINO[dia];
-      grupo.querySelector('.hist-group-title span').textContent = meta.join(' · ');
+      grupo.querySelector('.hist-group-title span').textContent = meta.map((m) => m.replace(/ /g, '\u00a0')).join(' · ');
+      const volEl = grupo.querySelector('.hist-vol');
+      if (volume) {
+        volEl.insertAdjacentHTML('beforeend', '<b></b>');
+        volEl.firstChild.textContent = fmtVolume(volume);
+        const tag = criarTagVariacao(vsAnt.get(`${dia}|${k}`), `do último ${NOMES_TREINO[dia]}`);
+        if (tag) volEl.appendChild(tag);
+      } else volEl.remove();
       head.setAttribute('aria-expanded', String(aberto));
       corpo.hidden = !aberto;
       if (aberto) preencherTreinoHistorico(corpo, porEx, k);
@@ -1663,6 +1739,8 @@ function renderHistorico() {
       });
       frag.appendChild(grupo);
     });
+
+    if (i + 1 < datas.length) folgas(k, datas[i + 1]);
   });
 
   const lista = $('#hist-list');
@@ -2167,8 +2245,8 @@ function renderGraficosGeral(frag, series) {
   ]));
   frag.appendChild(num);
 
-  // Exercícios do período: volume da última vez e quanto ela ficou da média das anteriores
-  const media = volumeVsMedia();
+  // Exercícios do período: volume da última vez e quanto ela mudou em relação à vez anterior
+  const media = volumeExVsAnterior();
   const porEx = new Map();
   series.forEach((s) => { if (!porEx.has(s.exercicio)) porEx.set(s.exercicio, []); porEx.get(s.exercicio).push(s); });
   const lista = criarSecao('Exercícios', 'Toque em um para ver a evolução dele');
@@ -2184,7 +2262,7 @@ function renderGraficosGeral(frag, series) {
       b.querySelector('strong').textContent = nome;
       b.querySelector('.gr-ex-txt span').textContent = `${ult.volume ? fmtVolume(ult.volume) : `${ult.reps} reps`} · ${dataCurtinha(ult.chave)}`;
       b.appendChild(criarMini(sessoes.map((s) => s.volume || s.reps)));
-      const tag = criarTagMedia(media.get(`${nome}|${ult.chave}`));
+      const tag = criarTagVariacao(media.get(`${nome}|${ult.chave}`));
       if (tag) b.appendChild(tag);
       b.addEventListener('click', () => { vibrar(5); estado.grafFiltro.ex = nome; aplicarFiltro(); });
       lista.appendChild(b);
@@ -2241,16 +2319,11 @@ function renderGraficosExercicio(frag, series) {
   frag.appendChild(outras);
 
   // Cada sessão, da mais recente para a mais antiga
-  const media = volumeVsMedia();
+  const media = volumeExVsAnterior();
   const dias = criarSecao('Dias treinados');
   [...sessoes].reverse().forEach((s) => {
-    const ex = document.createElement('div');
-    ex.className = 'hist-ex gr-dia-ex';
-    ex.innerHTML = '<div class="hist-ex-head"><span class="hist-ex-nome"><strong></strong><span class="hist-ex-vol"></span></span></div><div class="hist-sets"></div>';
-    ex.querySelector('strong').textContent = capitalizar(dataCurta(parseChave(s.chave)));
-    ex.querySelector('.hist-ex-vol').textContent = s.volume ? `Volume ${fmtVolume(s.volume)}` : `${s.reps} reps`;
-    const tag = criarTagMedia(media.get(`${nome}|${s.chave}`));
-    if (tag) ex.querySelector('.hist-ex-head').appendChild(tag);
+    const ex = criarHistEx(capitalizar(dataCurta(parseChave(s.chave))), s.volume ? fmtVolume(s.volume) : `${s.reps} reps`, criarTagVariacao(media.get(`${nome}|${s.chave}`)));
+    ex.classList.add('gr-dia-ex');
     s.lista.sort((a, b) => a.numero_serie - b.numero_serie);
     agruparSeries(s.lista).forEach((g) => ex.querySelector('.hist-sets').appendChild(criarChipSerie(g, 'hist-set')));
     dias.appendChild(ex);
