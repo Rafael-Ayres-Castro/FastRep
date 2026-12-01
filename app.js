@@ -1773,8 +1773,8 @@ function ligarHistorico() {
    recorde, maior carga, evolução e volume contra a sessão anterior.
    ===================================================================== */
 
-const COR_LINHA = '#5B63EE', COR_DESTAQUE = '#F9D55B', COR_GRADE = 'rgba(255,255,255,0.08)',
-  COR_TEXTO = 'rgba(255,255,255,0.55)', COR_FUNDO = '#232323';
+const COR_LINHA = '#5B63EE', COR_DESTAQUE = '#F26B1D', COR_GRADE = 'rgba(17,18,20,0.08)',
+  COR_TEXTO = 'rgba(22,24,29,0.52)', COR_FUNDO = '#FFFFFF', COR_GUIA = 'rgba(17,18,20,0.22)';
 
 const METRICAS = {
   rm: { rotulo: '1RM', titulo: '1RM estimado', fmt: (v) => `${fmtKg(v)} kg` },
@@ -2057,9 +2057,9 @@ function criarBarrasVolume(dias) {
       return `${partes}${rot}<rect data-i="${i}" x="${esq + vaga * i}" y="0" width="${vaga}" height="${H}" fill="transparent" tabindex="0" role="button" aria-label="${dataCurtinha(d.chave)}, ${nomes}: ${fmtVolume(d.total)}"/>`;
     }).join('');
     const yM = y(media);
-    const linhaMedia = dias.length > 1 ? `<line x1="${esq}" x2="${W}" y1="${yM}" y2="${yM}" stroke="rgba(255,255,255,0.55)" stroke-dasharray="4 4"/>` : '';
+    const linhaMedia = dias.length > 1 ? `<line x1="${esq}" x2="${W}" y1="${yM}" y2="${yM}" stroke="${COR_TEXTO}" stroke-dasharray="4 4"/>` : '';
     const xSel = esq + vaga * (sel + 0.5);
-    const guia = `<line x1="${xSel}" x2="${xSel}" y1="${topo}" y2="${y(0)}" stroke="rgba(255,255,255,0.28)"/>`;
+    const guia = `<line x1="${xSel}" x2="${xSel}" y1="${topo}" y2="${y(0)}" stroke="${COR_GUIA}"/>`;
     svg.innerHTML = grade(marcas, y, W, esq) + guia + barras + linhaMedia;
     const atual = dias[sel];
     leitura.innerHTML = '<strong></strong><span></span>';
@@ -2114,7 +2114,7 @@ function criarLinha(pontos, fmt) {
     }).join('');
     svg.innerHTML = grade(marcas, y, W, esq)
       + (pontos.length > 1 ? `<path d="${caminho} L${x(pontos[pontos.length - 1].chave)} ${fundoY} L${x(pontos[0].chave)} ${fundoY} Z" fill="${COR_LINHA}" opacity="0.1"/><path d="${caminho}" fill="none" stroke="${COR_LINHA}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>` : '')
-      + `<line x1="${x(atual.chave)}" x2="${x(atual.chave)}" y1="${topo}" y2="${fundoY}" stroke="rgba(255,255,255,0.28)"/>`
+      + `<line x1="${x(atual.chave)}" x2="${x(atual.chave)}" y1="${topo}" y2="${fundoY}" stroke="${COR_GUIA}"/>`
       + pontosSvg + rotulos + alvos;
     leitura.innerHTML = '<strong></strong><span></span>';
     leitura.firstChild.textContent = fmt(atual.valor);
