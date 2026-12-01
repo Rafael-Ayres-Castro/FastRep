@@ -45,8 +45,9 @@
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --tab-h: 54px;
-  /* A barra de abas invade a área segura e fica colada na borda de baixo (4px no iPhone). */
-  --tab-base: max(2px, calc(var(--safe-bottom) - 30px));
+  /* A barra de abas fica logo acima do traço de "voltar ao início" do iPhone (26px da borda
+     num iPhone com Face ID), para os ícones e nomes não ficarem cortados embaixo. */
+  --tab-base: max(10px, calc(var(--safe-bottom) - 8px));
   --r-lg: 24px;
   --r-md: 20px;
   --r-sm: 14px;
