@@ -2619,6 +2619,8 @@ function mensagemErroAuth(err) {
   if (m.includes('not confirmed')) return 'Confirme seu email pelo link que enviamos e depois entre.';
   if (m.includes('password') && (m.includes('6') || m.includes('short') || m.includes('weak'))) return 'A senha precisa de pelo menos 6 caracteres.';
   if (m.includes('email') && (m.includes('invalid') || m.includes('valid'))) return 'Esse email não parece válido.';
+  if (m.includes('sending') && m.includes('email')) return 'O Supabase não conseguiu enviar o email de confirmação. Desligue "Confirm email" no Supabase ou tente mais tarde.';
+  if (m.includes('signups not allowed') || m.includes('signup is disabled')) return 'Criar conta está desligado no Supabase (Authentication > Sign In / Providers).';
   if (m.includes('rate') || m.includes('too many')) return 'Muitas tentativas. Espere um pouco e tente de novo.';
   return 'Não deu certo. Tente de novo.';
 }
