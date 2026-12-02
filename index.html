@@ -115,14 +115,34 @@
       <div class="sync" role="status" aria-live="polite"></div>
     </header>
 
-    <div class="ex-head">
-      <div class="anel-wrap">
-        <svg class="anel" id="serie-anel" viewBox="0 0 120 120" aria-hidden="true"></svg>
-        <div class="serie-counter">
-          <span class="serie-num" id="serie-num">0</span>
+    <div class="ex-head" id="ex-head">
+      <div class="anel-linha">
+        <button type="button" class="desc-ajuste" id="desc-menos" aria-label="15 segundos a menos de descanso" tabindex="-1">−15</button>
+        <div class="anel-wrap">
+          <svg class="anel" id="serie-anel" viewBox="0 0 120 120" aria-hidden="true"></svg>
+          <div class="serie-counter">
+            <span class="serie-num" id="serie-num">0</span>
+          </div>
+          <!-- Descanso entre séries: o anel vira uma contagem regressiva na cor do treino -->
+          <svg class="anel desc-anel" viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="desc-trilha" cx="60" cy="60" r="55"/>
+            <circle class="desc-arco" id="desc-arco" cx="60" cy="60" r="55" pathLength="100"/>
+          </svg>
+          <button type="button" class="desc-centro" id="desc-centro" aria-label="Pular descanso" tabindex="-1">
+            <span class="desc-tempo" id="desc-tempo">0:00</span>
+            <span class="desc-pular" id="desc-pular">Pular</span>
+          </button>
         </div>
+        <button type="button" class="desc-ajuste" id="desc-mais" aria-label="15 segundos a mais de descanso" tabindex="-1">+15</button>
       </div>
-      <h1 class="display ex-nome" id="ex-nome"></h1>
+      <div class="ex-nome-linha">
+        <button type="button" class="ex-foto" id="ex-foto" aria-label="Ver foto do exercício" hidden><img alt=""></button>
+        <h1 class="display ex-nome" id="ex-nome"></h1>
+      </div>
+      <p class="ex-nota" id="ex-nota" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h10l4 4v12H5z"/><path d="M15 4v4h4M8 12h8M8 16h5"/></svg>
+        <span></span>
+      </p>
     </div>
 
     <section class="feitas">
@@ -228,6 +248,29 @@
     </div>
   </main>
 
+  <!-- ============ TELA 6: EXERCÍCIOS CADASTRADOS ============ -->
+  <main id="view-exercicios" class="view view-historico" data-view="exercicios" hidden>
+    <header class="topbar">
+      <span aria-hidden="true"></span>
+      <h1 class="topbar-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7v10M3 9.5v5M18 7v10M21 9.5v5M6 12h12"/></svg><span>Exercícios</span></h1>
+      <button type="button" class="cat-mais" id="cat-novo" aria-label="Novo exercício">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </header>
+    <div class="graf-busca cat-busca">
+      <label class="graf-campo">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="cat-busca-input" type="search" placeholder="Buscar exercício" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="sentences" enterkeyhint="search" aria-label="Buscar exercício pelo nome">
+        <button type="button" class="graf-campo-x" id="cat-busca-limpar" aria-label="Limpar busca" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </label>
+    </div>
+    <div class="hist-scroll" id="cat-scroll">
+      <div id="cat-lista"></div>
+    </div>
+  </main>
+
   <!-- ============ ABAS ============ -->
   <nav class="tabbar" id="tabbar" aria-label="Navegação principal">
     <button type="button" class="tab" data-aba="inicio">
@@ -241,6 +284,10 @@
     <button type="button" class="tab" data-aba="graficos">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg>
       <span>Gráficos</span>
+    </button>
+    <button type="button" class="tab" data-aba="exercicios">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7v10M3 9.5v5M18 7v10M21 9.5v5M6 12h12"/></svg>
+      <span>Exercícios</span>
     </button>
   </nav>
 
@@ -312,9 +359,28 @@
   <button type="button" class="ao-vivo" id="ao-vivo" hidden>
     <span class="ao-vivo-ic" id="ao-vivo-ic" aria-hidden="true"></span>
     <span class="ao-vivo-tempo" id="ao-vivo-tempo">0:00</span>
+    <span class="ao-vivo-desc" id="ao-vivo-desc" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>
+      <b id="ao-vivo-desc-tempo">0:00</b>
+    </span>
     <span class="ao-vivo-vol" id="ao-vivo-vol">0 kg</span>
     <svg class="ao-vivo-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
   </button>
+
+  <!-- ============ AVISO: o descanso acabou ============ -->
+  <button type="button" class="aviso-desc" id="aviso-desc" hidden>
+    <span class="aviso-desc-ic" id="aviso-desc-ic" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M6 15V11a6 6 0 0 1 12 0v4l1.5 2.5h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
+    </span>
+    <span class="aviso-desc-txt">
+      <strong id="aviso-desc-tit">Descanso acabou</strong>
+      <span id="aviso-desc-sub"></span>
+    </span>
+  </button>
+  <div class="sr-only" id="aviso-desc-anuncio" role="alert"></div>
+
+  <!-- Foto do exercício em tamanho grande -->
+  <div class="foto-zoom" id="foto-zoom" hidden><img alt=""></div>
 
   <!-- ============ SHEET: NOVO / EDITAR EXERCÍCIO ============ -->
   <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
@@ -327,11 +393,32 @@
         <button type="submit" class="nav-txt is-pri" id="sheet-salvar">Adicionar</button>
       </div>
     </div>
+    <div class="foto-campo">
+      <button type="button" class="foto-ex" id="foto-btn" aria-label="Adicionar foto">
+        <img id="foto-img" alt="" hidden>
+        <span class="foto-vazia" id="foto-vazia">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.7l1.3-2h5l1.3 2h1.7A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.5"/></svg>
+          <span>Foto</span>
+        </span>
+        <span class="foto-editar" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></span>
+      </button>
+      <button type="button" class="foto-remover" id="foto-remover" hidden>Remover foto</button>
+      <input type="file" class="sr-only" id="foto-input" accept="image/*" tabindex="-1" aria-hidden="true">
+    </div>
     <label class="nome-card">
       <span class="nome-badge" id="sheet-badge" aria-hidden="true"></span>
       <input id="novo-nome" type="text" placeholder="Nome do exercício" aria-label="Nome do exercício" autocomplete="off" autocapitalize="sentences" enterkeyhint="done" maxlength="60">
     </label>
     <p class="field-erro" id="novo-erro" role="alert" hidden></p>
+    <section class="ed-bloco">
+      <span class="eyebrow">Treinos</span>
+      <div class="dia-chips ed-treinos" id="ed-treinos" role="group" aria-label="Treinos em que o exercício aparece">
+        <button type="button" data-dia="A" aria-label="Treino A, Peito Day">A</button>
+        <button type="button" data-dia="B" aria-label="Treino B, Costas Day">B</button>
+        <button type="button" data-dia="C" aria-label="Treino C, Leg Day">C</button>
+        <button type="button" data-dia="D" aria-label="Treino D, Ombro Day">D</button>
+      </div>
+    </section>
     <section class="roletas">
       <div class="roleta-campo">
         <span class="eyebrow">Reps padrão</span>
@@ -342,8 +429,49 @@
         <div id="roleta-padrao-carga"></div>
       </div>
     </section>
+    <section class="ed-bloco">
+      <span class="eyebrow ed-tit"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>Descanso entre séries</span>
+      <div class="ed-descanso" id="ed-descanso" role="group" aria-label="Descanso entre séries"></div>
+    </section>
+    <label class="ed-bloco">
+      <span class="eyebrow ed-tit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h10l4 4v12H5z"/><path d="M15 4v4h4M8 12h8M8 16h5"/></svg>Notas</span>
+      <textarea class="ed-nota" id="ed-nota" rows="2" maxlength="200" placeholder="Ex.: banco na posição 4, pegada fechada" autocapitalize="sentences"></textarea>
+    </label>
     <button type="button" class="btn-remover" id="sheet-remover" hidden>Remover do treino</button>
   </form>
+
+  <!-- ============ SHEET: RESUMO AO TERMINAR O TREINO ============ -->
+  <div class="sheet sheet-pagina sheet-resumo" id="sheet-resumo" role="dialog" aria-modal="true" aria-labelledby="resumo-title" hidden>
+    <div class="sheet-grab" id="resumo-grab">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-nav">
+        <button type="button" class="nav-txt" id="resumo-fechar">Fechar</button>
+        <h2 class="sheet-nav-titulo" id="resumo-title">Treino finalizado</h2>
+        <span aria-hidden="true"></span>
+      </div>
+    </div>
+    <article class="resumo-card" id="resumo-card">
+      <header class="resumo-topo">
+        <span class="hist-badge resumo-badge" aria-hidden="true"></span>
+        <div class="resumo-topo-txt">
+          <strong id="resumo-treino"></strong>
+          <span id="resumo-quando"></span>
+        </div>
+      </header>
+      <dl class="resumo-stats">
+        <div><dt>Duração</dt><dd id="resumo-duracao"></dd></div>
+        <div><dt>Volume</dt><dd id="resumo-volume"></dd></div>
+        <div><dt>Séries</dt><dd id="resumo-series"></dd></div>
+      </dl>
+      <p class="resumo-vs" id="resumo-vs" hidden></p>
+      <section class="resumo-recordes" id="resumo-recordes" hidden></section>
+      <section class="resumo-exs" id="resumo-exs" aria-label="Exercícios do treino"></section>
+    </article>
+    <button type="button" class="btn-pri resumo-compartilhar" id="resumo-compartilhar">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7.5 7.5 12 3l4.5 4.5"/><path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>
+      <span>Compartilhar ou salvar imagem</span>
+    </button>
+  </div>
 
   <!-- ============ SHEET: EDITAR UM TREINO DA LINHA DO TEMPO ============ -->
   <div class="sheet sheet-pagina" id="sheet-dia" role="dialog" aria-modal="true" aria-labelledby="dia-title" hidden>

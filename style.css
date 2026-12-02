@@ -294,7 +294,7 @@ body.sheet-aberto .view:not([hidden]) { transform: scale(0.96); }
   padding: 4px var(--pad) var(--tab-base);
   background: var(--surface);
   border-top: 1px solid var(--line);
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
   transition: transform 260ms var(--ease-drawer);
 }
 .tabbar.is-off { transform: translate3d(0, 100%, 0); }
@@ -304,6 +304,7 @@ body.sheet-aberto .view:not([hidden]) { transform: scale(0.96); }
   font-size: 12px; font-weight: 500; color: var(--muted);
 }
 .tab svg { width: 24px; height: 24px; stroke-width: 1.8; }
+.tab span { white-space: nowrap; }
 .tab[aria-current="page"] { color: var(--accent); }
 
 /* ---------- TELA 2: lista de exercícios ---------- */
@@ -806,16 +807,16 @@ body.sheet-aberto .view:not([hidden]) { transform: scale(0.96); }
 .ao-vivo-tempo { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .ao-vivo-vol { margin-left: auto; font-size: 18px; font-weight: 700; color: rgba(255, 255, 255, 0.85); white-space: nowrap; }
 .ao-vivo-seta { width: 20px; height: 20px; color: rgba(255, 255, 255, 0.6); }
-body:not([data-tela="inicio"]):not([data-tela="historico"]):not([data-tela="graficos"]) .ao-vivo {
+body:not([data-tela="inicio"]):not([data-tela="historico"]):not([data-tela="graficos"]):not([data-tela="exercicios"]) .ao-vivo {
   top: calc(var(--safe-top) + 12px); bottom: auto;
   left: 0; right: 0; width: max-content; max-width: calc(100% - 140px);
   height: 40px; padding: 0 14px 0 6px; gap: 8px;
   box-shadow: none; pointer-events: none;
 }
-body:not([data-tela="inicio"]):not([data-tela="historico"]):not([data-tela="graficos"]) .ao-vivo-ic { width: 28px; height: 28px; }
-body:not([data-tela="inicio"]):not([data-tela="historico"]):not([data-tela="graficos"]) .ao-vivo-tempo { font-size: 17px; }
-body:not([data-tela="inicio"]):not([data-tela="historico"]):not([data-tela="graficos"]) .ao-vivo-vol { margin-left: 2px; font-size: 15px; }
-body:not([data-tela="inicio"]):not([data-tela="historico"]):not([data-tela="graficos"]) .ao-vivo-seta { display: none; }
+body:not([data-tela="inicio"]):not([data-tela="historico"]):not([data-tela="graficos"]):not([data-tela="exercicios"]) .ao-vivo-ic { width: 28px; height: 28px; }
+body:not([data-tela="inicio"]):not([data-tela="historico"]):not([data-tela="graficos"]):not([data-tela="exercicios"]) .ao-vivo-tempo { font-size: 17px; }
+body:not([data-tela="inicio"]):not([data-tela="historico"]):not([data-tela="graficos"]):not([data-tela="exercicios"]) .ao-vivo-vol { margin-left: 2px; font-size: 15px; }
+body:not([data-tela="inicio"]):not([data-tela="historico"]):not([data-tela="graficos"]):not([data-tela="exercicios"]) .ao-vivo-seta { display: none; }
 body.treino-ativo #treino-dia, body.treino-ativo #ex-back-label { visibility: hidden; }
 /* Com a cápsula no lugar do título, o status de envio fica só no ponto colorido. */
 body.treino-ativo .topbar .sync > span:last-child { display: none; }
@@ -1272,3 +1273,195 @@ body.sem-conta .view, body.sem-conta .tabbar, body.sem-conta .ao-vivo { display:
   .mapa-dia:active { transform: none; }
   .mapa-dia.is-sel, .mapa-dia.is-sel:active { transform: none; }
 }
+
+@media (max-width: 359px) { .tab { font-size: 10.5px; } }
+
+/* ---------- Editor de exercício: foto, treinos, descanso e notas ---------- */
+.foto-campo { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: -4px; }
+.foto-ex {
+  position: relative; width: 112px; height: 112px; border-radius: 32px;
+  background: var(--surface-2); color: var(--text-2);
+  display: grid; place-items: center;
+}
+.foto-ex img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.foto-vazia { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 15px; font-weight: 500; }
+.foto-vazia svg { width: 32px; height: 32px; stroke-width: 1.8; color: var(--cor, var(--accent)); }
+.foto-editar {
+  position: absolute; right: -4px; bottom: -4px; width: 34px; height: 34px; border-radius: 50%;
+  background: var(--accent); color: var(--on-accent); box-shadow: 0 0 0 3px var(--surface);
+  display: grid; place-items: center;
+}
+.foto-editar svg { width: 16px; height: 16px; stroke-width: 2.4; }
+.foto-ex:not(.tem-foto) .foto-editar { display: none; }
+.foto-remover { height: 32px; padding: 0 8px; font-size: 15px; font-weight: 500; color: var(--danger); }
+.ed-bloco { display: flex; flex-direction: column; gap: 10px; }
+.ed-tit { display: flex; align-items: center; gap: 8px; }
+.ed-tit svg { width: 20px; height: 20px; color: var(--accent); }
+.ed-treinos { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ed-treinos button { background: var(--surface-2); box-shadow: none; font-size: 17px; font-weight: 700; transition: background-color 160ms ease, color 160ms ease, transform 160ms var(--ease-out); }
+.ed-treinos button[aria-pressed="true"] { background: var(--cor); color: #FFFFFF; }
+.ed-descanso {
+  display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+  margin: 0 calc(var(--pad) * -1); padding: 0 var(--pad);
+}
+.ed-descanso::-webkit-scrollbar { display: none; }
+.ed-descanso button {
+  flex: 0 0 auto; height: 44px; padding: 0 16px; border-radius: 999px;
+  background: var(--surface-2); font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.ed-descanso button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.ed-nota {
+  width: 100%; min-height: 84px; padding: 14px 16px; border: 0; border-radius: 18px;
+  background: var(--surface-2); font: inherit; font-size: 17px; line-height: 1.35; resize: none; outline: none;
+  user-select: text; -webkit-user-select: text;
+}
+.ed-nota:focus { box-shadow: inset 0 0 0 2px var(--accent); }
+.ed-nota::placeholder { color: var(--placeholder); }
+
+/* ---------- Tela do exercício: foto, notas e o descanso no anel ---------- */
+.anel-linha { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; justify-items: center; }
+.ex-nome-linha { max-width: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; }
+.ex-foto { width: 40px; height: 40px; flex-shrink: 0; border-radius: 12px; overflow: hidden; box-shadow: var(--borda); }
+.ex-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ex-nota { margin: -4px 0 0; max-width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 15px; color: var(--text-2); }
+.ex-nota span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-nota svg { width: 16px; height: 16px; color: var(--cor, var(--accent)); }
+
+.serie-counter, #serie-anel { transition: opacity 200ms ease; }
+.desc-anel { opacity: 0; transition: opacity 200ms ease; }
+.desc-anel .desc-trilha { stroke: var(--surface-2); }
+.desc-anel .desc-arco { stroke: var(--cor, var(--accent)); stroke-linecap: round; stroke-dasharray: 100 100; }
+.desc-centro {
+  position: absolute; inset: 11%; border-radius: 50%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  opacity: 0; transform: scale(0.92); pointer-events: none;
+  transition: opacity 200ms ease, transform 260ms var(--ease-out);
+}
+.desc-tempo { font-size: calc(var(--anel) * 0.25); font-weight: 700; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.desc-pular { font-size: max(12px, calc(var(--anel) * 0.09)); font-weight: 700; color: var(--cor, var(--accent)); }
+.desc-ajuste {
+  width: 56px; height: 56px; border-radius: 50%;
+  background: var(--surface); box-shadow: var(--sombra);
+  font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums;
+  opacity: 0; transform: scale(0.8); pointer-events: none;
+  transition: opacity 180ms ease, transform 240ms var(--ease-out);
+}
+.ex-head.is-descanso .desc-ajuste { opacity: 1; transform: none; pointer-events: auto; }
+.ex-head.is-descanso .desc-ajuste:active { transform: scale(0.92); }
+.ex-head.is-descanso #serie-anel, .ex-head.is-descanso .serie-counter { opacity: 0; }
+.ex-head.is-descanso .desc-anel { opacity: 1; }
+.ex-head.is-descanso .desc-centro { opacity: 1; transform: none; pointer-events: auto; }
+.ex-head.is-descanso .desc-centro:active { transform: scale(0.96); }
+.ex-head.is-fim-desc .anel-wrap { animation: desc-fim 600ms var(--ease-out); }
+@keyframes desc-fim { 0% { transform: scale(1); } 35% { transform: scale(1.06); } 100% { transform: scale(1); } }
+/* Telas baixas: a nota sai e a foto encolhe, para as roletas não ficarem sob o botão. */
+@media (max-height: 760px) {
+  .ex-foto { width: 32px; height: 32px; border-radius: 10px; }
+  .ex-nota { display: none; }
+}
+@media (max-height: 620px) {
+  .anel-linha { display: contents; }
+  .desc-ajuste, .ex-nota { display: none; }
+  .ex-nome-linha { flex: 1; min-width: 0; justify-content: flex-start; }
+}
+
+/* Cápsula do treino: durante o descanso, a contagem no lugar do volume (na tela do
+   exercício quem conta é o anel, então lá a cápsula continua com o volume). */
+.ao-vivo-desc { margin-left: auto; display: flex; align-items: center; gap: 6px; color: #FFFFFF; white-space: nowrap; }
+.ao-vivo-desc svg { width: 20px; height: 20px; stroke-width: 2.2; color: var(--cor, var(--accent)); }
+.ao-vivo-desc b { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+body.descansando:not([data-tela="exercicio"]) .ao-vivo-vol { display: none; }
+body[data-tela="exercicio"] .ao-vivo-desc { display: none; }
+body:not([data-tela="inicio"]):not([data-tela="historico"]):not([data-tela="graficos"]):not([data-tela="exercicios"]) .ao-vivo-desc { margin-left: 2px; }
+body:not([data-tela="inicio"]):not([data-tela="historico"]):not([data-tela="graficos"]):not([data-tela="exercicios"]) .ao-vivo-desc b { font-size: 16px; }
+body:not([data-tela="inicio"]):not([data-tela="historico"]):not([data-tela="graficos"]):not([data-tela="exercicios"]) .ao-vivo-desc svg { width: 17px; height: 17px; }
+
+/* Aviso do fim do descanso: desce do alto e sobe de volta */
+.aviso-desc {
+  position: fixed; z-index: 30; top: calc(var(--safe-top) + 8px); left: var(--pad); right: var(--pad);
+  max-width: calc(480px - 2 * var(--pad)); margin: 0 auto;
+  padding: 12px 18px 12px 12px; border-radius: 24px;
+  background: #16181D; color: #FFFFFF; box-shadow: 0 14px 36px rgba(17, 18, 20, 0.28);
+  display: flex; align-items: center; gap: 12px; text-align: left; touch-action: none;
+}
+.aviso-desc:active { transform: scale(0.98); }
+.aviso-desc-ic { width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%; background: var(--cor, var(--accent)); display: grid; place-items: center; }
+.aviso-desc-ic svg { width: 22px; height: 22px; stroke-width: 2.2; }
+.aviso-desc-txt { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.aviso-desc-txt strong { font-size: 17px; font-weight: 700; }
+.aviso-desc-txt span { font-size: 15px; color: rgba(255, 255, 255, 0.78); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.foto-zoom { position: fixed; inset: 0; z-index: 40; padding: var(--pad); background: rgba(17, 18, 20, 0.82); display: grid; place-items: center; }
+.foto-zoom img { width: min(88vw, 420px); aspect-ratio: 1; object-fit: cover; border-radius: 24px; }
+
+/* Miniatura da foto na lista do treino */
+.ex-foto-mini { width: 48px; height: 48px; flex-shrink: 0; margin-left: -6px; border-radius: 14px; overflow: hidden; }
+.ex-foto-mini img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+@media (prefers-reduced-motion: reduce) {
+  .desc-centro, .desc-ajuste { transform: none !important; transition: opacity 160ms ease; }
+  .ex-head.is-fim-desc .anel-wrap { animation: none; }
+  .aviso-desc:active { transform: none; }
+}
+
+/* ---------- Aba Exercícios: todos os cadastrados, por treino ---------- */
+.cat-mais {
+  justify-self: end; width: 40px; height: 40px; border-radius: 50%;
+  background: var(--accent); color: var(--on-accent); display: grid; place-items: center;
+}
+.cat-mais svg { width: 22px; height: 22px; stroke-width: 2.4; }
+#cat-lista { display: flex; flex-direction: column; gap: 20px; }
+.cat-grupo { display: flex; flex-direction: column; gap: 10px; }
+.cat-grupo-tit { margin: 0; display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 700; }
+.cat-grupo-tit b { margin-left: auto; font-size: 16px; font-weight: 500; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.cat-badge { width: 32px; height: 32px; border-radius: 10px; }
+.cat-badge.is-sem { background: var(--surface-2); color: var(--text-2); display: grid; place-items: center; }
+.cat-badge.is-sem svg { width: 18px; height: 18px; }
+.cat-card { border-radius: var(--r-md); background: var(--surface); box-shadow: var(--sombra); overflow: hidden; }
+.cat-ex { position: relative; width: 100%; min-height: 70px; padding: 10px 14px 10px 12px; display: flex; align-items: center; gap: 12px; text-align: left; }
+.cat-ex + .cat-ex::before { content: ""; position: absolute; top: 0; left: 72px; right: 0; border-top: 1px solid var(--line); }
+.cat-ex:active { transform: none; background: var(--surface-2); transition: none; }
+.cat-foto { width: 48px; height: 48px; flex-shrink: 0; border-radius: 14px; overflow: hidden; display: grid; place-items: center; }
+.cat-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cat-foto.is-vazia { background: var(--cor); color: #FFFFFF; }
+.cat-foto.is-vazia::before { content: ""; width: 68%; height: 68%; background-color: currentColor; -webkit-mask: var(--ic) center / contain no-repeat; mask: var(--ic) center / contain no-repeat; }
+.cat-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.cat-nome { font-size: 17px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-nome mark { background: none; color: var(--accent); font-weight: 700; }
+.cat-meta { display: flex; align-items: center; gap: 14px; font-size: 15px; font-weight: 500; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
+.cat-meta span { display: inline-flex; align-items: center; gap: 5px; }
+.cat-meta svg { width: 17px; height: 17px; stroke-width: 2; }
+.cat-seta { width: 18px; height: 18px; color: var(--text-2); }
+
+/* ---------- Resumo ao terminar o treino ---------- */
+.sheet-resumo { gap: 16px; }
+.resumo-card { border-radius: 28px; overflow: hidden; background: var(--bg); box-shadow: var(--borda); display: flex; flex-direction: column; gap: 12px; padding-bottom: 16px; }
+.resumo-topo { position: relative; overflow: hidden; padding: 22px 20px; background: var(--cor); color: #FFFFFF; display: flex; align-items: center; gap: 14px; }
+.resumo-topo::after { content: ""; position: absolute; top: -90px; right: -70px; width: 220px; height: 220px; border-radius: 50%; background: rgba(255, 255, 255, 0.12); }
+.resumo-badge { width: 58px; height: 58px; border-radius: 18px; background: rgba(255, 255, 255, 0.22); }
+.resumo-topo-txt { position: relative; z-index: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.resumo-topo-txt strong { font-size: 26px; font-weight: 700; line-height: 1.1; letter-spacing: -0.01em; }
+.resumo-topo-txt span { font-size: 15px; opacity: 0.9; font-variant-numeric: tabular-nums; }
+.resumo-stats { margin: 4px 16px 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.resumo-stats div { min-width: 0; padding: 12px 14px; border-radius: 18px; background: var(--surface); }
+.resumo-stats dt { font-size: 14px; font-weight: 500; color: var(--text-2); }
+.resumo-stats dd { margin: 4px 0 0; font-size: 20px; letter-spacing: -0.01em; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.resumo-vs { margin: 0 16px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.resumo-vs b { padding: 6px 12px; border-radius: 999px; background: var(--surface-2); font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.resumo-vs.is-up b { background: var(--ok-bg); color: var(--ok); }
+.resumo-vs.is-down b { background: rgba(226, 59, 68, 0.12); color: var(--danger); }
+.resumo-vs span { font-size: 15px; color: var(--text-2); }
+.resumo-recordes, .resumo-exs { margin: 0 16px; padding: 4px 16px; border-radius: 18px; background: var(--surface); }
+.resumo-rec-tit { margin: 10px 0 4px; display: flex; align-items: center; gap: 6px; font-size: 17px; font-weight: 700; color: var(--accent); }
+.resumo-rec { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.resumo-rec-nome { font-size: 16px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resumo-rec-tipo { font-size: 14px; color: var(--text-2); }
+.resumo-rec b, .resumo-ex b { font-size: 16px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.resumo-ex { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "nome vol" "melhor vol"; align-items: center; column-gap: 12px; row-gap: 2px; padding: 11px 0; }
+.resumo-ex + .resumo-ex { border-top: 1px solid var(--line); }
+.resumo-ex-nome { grid-area: nome; font-size: 16px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resumo-ex-melhor { grid-area: melhor; font-size: 14px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.resumo-ex b { grid-area: vol; }
+.resumo-compartilhar { display: flex; align-items: center; justify-content: center; gap: 10px; flex-shrink: 0; }
+.resumo-compartilhar svg { width: 22px; height: 22px; stroke-width: 2.2; }
+.resumo-compartilhar:disabled { opacity: 0.6; }

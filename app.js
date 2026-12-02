@@ -45,6 +45,8 @@ const CHAVES = {
   contas:     'serie.contas',              // [{ id, email, sessao }] contas entradas neste aparelho, para trocar
   dicaEditar: 'serie.dica_editar',         // quantas vezes já abriu a edição de um treino (some a dica)
   dadosDe:    'serie.dados.',              // + id: os dados locais de uma conta enquanto outra está em uso
+  extras:     'serie.extras',              // { 'supino reto': { descanso: 90, nota: '', foto: 'data:image/jpeg…' } }
+  descanso:   'serie.descanso',            // { inicio, fim, exercicio, dia } do descanso em andamento (ms)
 };
 
 const store = {
@@ -107,6 +109,12 @@ async function renomearExercicioNoServidor(de, para) {
   }
 }
 
+function semExtras(linha) {
+  const l = { ...linha };
+  COLUNAS_EXTRAS.forEach((c) => delete l[c]);
+  return l;
+}
+
 /* Sem a tabela "exercicios" o app segue funcionando só com a lista local. */
 function tabelaAusente(error) {
   return error.code === 'PGRST205' || error.code === '42P01';
@@ -121,8 +129,20 @@ async function buscarExercicios() {
 
 /* O dono (user_id) é preenchido pelo próprio banco com a conta logada. Enquanto o banco
    ainda não tem a coluna do dono, o nome sozinho continua sendo a chave. */
+let semColunasExtras = false;   // o banco ainda não tem descanso_seg / nota / foto (supabase/exercicios-extras.sql)
+const COLUNAS_EXTRAS = ['descanso_seg', 'nota', 'foto'];
+const erroDeColunaExtra = (error) => !!error && (error.code === 'PGRST204' || error.code === '42703')
+  && COLUNAS_EXTRAS.some((c) => String(error.message || '').includes(c));
+
 async function salvarExercicio(linha) {
+  if (semColunasExtras) linha = semExtras(linha);
   let { error } = await sb.from('exercicios').upsert(linha, { onConflict: 'user_id,nome' });
+  if (erroDeColunaExtra(error)) {
+    // Sem as colunas novas, foto, descanso e notas ficam só neste aparelho.
+    semColunasExtras = true;
+    linha = semExtras(linha);
+    ({ error } = await sb.from('exercicios').upsert(linha, { onConflict: 'user_id,nome' }));
+  }
   if (error && (error.code === '42P10' || error.code === '42703')) {
     ({ error } = await sb.from('exercicios').upsert(linha, { onConflict: 'nome' }));
   }
@@ -183,6 +203,8 @@ function enfileirarExercicio(nome, criadoEm) {
     reps_padrao: padrao.reps,
     carga_padrao: padrao.carga,
   };
+  const ext = extrasDe(nome);
+  if (!semColunasExtras) Object.assign(linha, { descanso_seg: ext.descanso, nota: ext.nota || null, foto: ext.foto });
   if (criadoEm) linha.criado_em = criadoEm;
   fila.push({ op: 'exercicio', linha });
   gravarFila();
@@ -313,6 +335,20 @@ function aplicarExercicios(linhas) {
   });
   store.gravar(CHAVES.padroes, padroes);
 
+  // Foto, descanso e notas: com as colunas no banco, ele manda. Linha ainda vazia no banco
+  // e preenchida aqui (o script acabou de rodar): o que está no aparelho sobe.
+  const extras = store.ler(CHAVES.extras, {});
+  linhas.forEach((l) => {
+    if (!('descanso_seg' in l)) return;
+    const k = l.nome.toLowerCase();
+    const doBanco = { descanso: l.descanso_seg ?? null, nota: l.nota || '', foto: l.foto || null };
+    const local = extras[k];
+    const bancoVazio = doBanco.descanso == null && !doBanco.nota && !doBanco.foto;
+    if (bancoVazio && local && (local.descanso != null || local.nota || local.foto)) { alterados.add(k); return; }
+    if (bancoVazio) delete extras[k]; else extras[k] = doBanco;
+  });
+  store.gravar(CHAVES.extras, extras);
+
   const agora = Date.now();
   [...alterados].forEach((k, i) => {
     enfileirarExercicio(mapa.get(k).nome, existentes.has(k) ? null : new Date(agora + i).toISOString());
@@ -336,6 +372,7 @@ function atualizarTelaComDados() {
   if (estado.tela === 'exercicio') renderExercicio();
   if (estado.tela === 'historico') renderHistorico();
   if (estado.tela === 'graficos') renderGraficos();
+  if (estado.tela === 'exercicios') renderCatalogo();
   atualizarAoVivo();
 }
 
@@ -398,6 +435,8 @@ const estado = {
   histFoco: null,          // dia tocado no gráfico da tela inicial: o Histórico abre nele
   editando: null,   // nome do exercício aberto no sheet de edição
   padraoSheet: { reps: null, carga: null },   // padrões escolhidos nas roletas do sheet
+  extrasSheet: { descanso: null, nota: '', foto: null },   // foto, descanso e notas no editor
+  treinosSheet: new Set(),                    // treinos marcados no editor
   grafEx: null,           // exercício buscado na tela Gráficos (null = visão geral)
   mapaSel: null,          // dia escolhido no mapa do ano ('aaaa-mm-dd')
   grafMetrica: 'rm',
@@ -558,6 +597,19 @@ function gravarExercicios() { store.gravar(CHAVES.exercicios, exerciciosPorDia);
 
 function padraoDe(nome) {
   return store.ler(CHAVES.padroes, {})[nome.toLowerCase()] || { reps: null, carga: null };
+}
+
+/* Foto (miniatura JPEG em data URL), descanso em segundos (null = padrão do app) e notas. */
+function extrasDe(nome) {
+  return { descanso: null, nota: '', foto: null, ...(store.ler(CHAVES.extras, {})[nome.toLowerCase()] || {}) };
+}
+
+function gravarExtras(nome, ext) {
+  const todos = store.ler(CHAVES.extras, {});
+  const k = nome.toLowerCase();
+  if (!ext || (ext.descanso == null && !ext.nota && !ext.foto)) delete todos[k];
+  else todos[k] = { descanso: ext.descanso ?? null, nota: ext.nota || '', foto: ext.foto || null };
+  store.gravar(CHAVES.extras, todos);
 }
 
 function gravarPadrao(nome, padrao) {
@@ -1028,6 +1080,7 @@ function renderTreino() {
         ? `<span class="ex-count" aria-label="${r.hoje} séries hoje">${r.hoje}</span>`
         : '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>'}`;
     btn.querySelector('.ex-title').textContent = nome;
+    if (extrasDe(nome).foto) btn.prepend(criarFotoMini(nome, dia, 'ex-foto-mini'));
     const sub = btn.querySelector('.ex-sub');
     if (r.grupos) {
       sub.className = 'ex-sets';
@@ -1099,20 +1152,91 @@ function limparErroNome() {
   $('#novo-erro').hidden = true;
 }
 
+function erroEditor(texto, campo = $('#novo-nome')) {
+  if (campo) campo.classList.add('is-invalid');
+  $('#novo-erro').textContent = texto;
+  $('#novo-erro').hidden = false;
+  vibrar(20);
+}
+
 let roletaPadraoReps = null;
 let roletaPadraoCarga = null;
 
-/* Os padrões do sheet saem das roletas; sem mexer nelas, nada muda no padrão salvo. */
-function prepararSheetExercicio(nome) {
+const DESCANSO_PADRAO = 90;   // segundos, para quem nunca escolheu
+const OPCOES_DESCANSO = [0, 30, 45, 60, 90, 120, 150, 180, 240, 300];
+const fmtDescanso = (seg) => (seg ? `${Math.floor(seg / 60)}:${pad2(seg % 60)}` : 'Sem');
+
+/* Todos os exercícios: os das listas dos treinos e os que só existem nas séries. */
+function todosOsExercicios() {
+  const nomes = new Map();
+  DIAS.forEach((d) => (exerciciosPorDia[d] || []).forEach((n) => { if (!nomes.has(n.toLowerCase())) nomes.set(n.toLowerCase(), n); }));
+  cache.forEach((s) => { if (!nomes.has(s.exercicio.toLowerCase())) nomes.set(s.exercicio.toLowerCase(), s.exercicio); });
+  return [...nomes.values()];
+}
+
+const treinosDe = (nome) => DIAS.filter((d) => (exerciciosPorDia[d] || []).includes(nome));
+
+/* O editor serve para criar e editar, vindo de um treino ou da lista de Exercícios.
+   Nada é gravado antes de "Salvar"; os padrões saem das roletas (sem mexer, ficam como estão). */
+function prepararSheetExercicio(nome, { dias } = {}) {
   const padrao = nome ? padraoDe(nome) : { reps: null, carga: null };
+  const ext = nome ? extrasDe(nome) : { descanso: null, nota: '', foto: null };
   estado.padraoSheet = { reps: padrao.reps, carga: padrao.carga };
-  $('#sheet-badge').dataset.dia = estado.dia;
+  estado.extrasSheet = { ...ext };
+  estado.treinosSheet = new Set(dias || (nome ? treinosDe(nome) : []));
   $('#novo-nome').value = nome || '';
   $('#sheet-salvar').disabled = !nome;
+  $('#ed-nota').value = ext.nota || '';
   limparErroNome();
+  renderEditorExtras();
   mostrarSheet($('#sheet-novo'));
+  $('#sheet-novo').scrollTop = 0;
   roletaPadraoReps.definir(padrao.reps ?? REPS_PADRAO);
   roletaPadraoCarga.definir(padrao.carga);
+}
+
+function renderEditorExtras() {
+  const ext = estado.extrasSheet;
+  const img = $('#foto-img');
+  img.hidden = !ext.foto;
+  if (ext.foto) img.src = ext.foto; else img.removeAttribute('src');
+  $('#foto-vazia').hidden = !!ext.foto;
+  $('#foto-btn').classList.toggle('tem-foto', !!ext.foto);
+  $('#foto-btn').setAttribute('aria-label', ext.foto ? 'Trocar foto' : 'Adicionar foto');
+  $('#foto-remover').hidden = !ext.foto;
+
+  const dias = estado.treinosSheet;
+  const primeiro = DIAS.find((d) => dias.has(d)) || estado.dia || 'A';
+  $('#sheet-badge').dataset.dia = primeiro;
+  $('#foto-btn').dataset.dia = primeiro;
+  document.querySelectorAll('#ed-treinos button').forEach((b) => b.setAttribute('aria-pressed', String(dias.has(b.dataset.dia))));
+
+  const seg = ext.descanso ?? DESCANSO_PADRAO;
+  document.querySelectorAll('#ed-descanso button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.seg) === seg)));
+}
+
+/* Foto: recorte quadrado no centro, 360 px em JPEG. Fica leve para guardar e sincronizar. */
+async function lerFoto(arquivo) {
+  const url = URL.createObjectURL(arquivo);
+  try {
+    const img = await new Promise((ok, falha) => {
+      const i = new Image();
+      i.onload = () => ok(i);
+      i.onerror = falha;
+      i.src = url;
+    });
+    const lado = Math.min(img.naturalWidth, img.naturalHeight);
+    const tam = Math.min(360, lado);
+    const c = document.createElement('canvas');
+    c.width = tam; c.height = tam;
+    const g = c.getContext('2d');
+    g.fillStyle = '#FFFFFF';   // JPEG não tem transparência: fundo branco em vez de preto
+    g.fillRect(0, 0, tam, tam);
+    g.drawImage(img, (img.naturalWidth - lado) / 2, (img.naturalHeight - lado) / 2, lado, lado, 0, 0, tam, tam);
+    return c.toDataURL('image/jpeg', 0.74);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 function lerPadraoDoSheet() {
@@ -1126,53 +1250,119 @@ function abrirSheet() {
   $('#sheet-title').textContent = 'Novo exercício';
   $('#sheet-salvar').textContent = 'Adicionar';
   $('#sheet-remover').hidden = true;
-  prepararSheetExercicio(null);
+  prepararSheetExercicio(null, { dias: estado.tela === 'treino' && estado.dia ? [estado.dia] : [] });
 }
 
 function abrirEdicao(nome) {
   estado.editando = nome;
   $('#sheet-title').textContent = 'Editar exercício';
   $('#sheet-salvar').textContent = 'Salvar';
-  $('#sheet-remover').hidden = false;
+  // "Remover do treino" só faz sentido aberto de dentro de um treino.
+  $('#sheet-remover').hidden = !(estado.tela === 'treino' && estado.dia);
   prepararSheetExercicio(nome);
 }
 
-/* O nome é a identidade do exercício: renomeia em todos os dias, no cache e no servidor. */
-function salvarEdicao(nomeBruto) {
+/* Salvar do editor: nome (renomeia em tudo), treinos em que aparece, padrões e extras. */
+function salvarDoEditor() {
   const de = estado.editando;
-  const para = normalizarNome(nomeBruto);
   const input = $('#novo-nome');
-  if (!para) { input.classList.add('is-invalid'); input.focus(); return; }
+  const para = normalizarNome(input.value);
+  if (!para) { erroEditor('Dê um nome ao exercício.'); input.focus(); return; }
 
-  const existentes = new Set(cache.map((s) => s.exercicio));
-  DIAS.forEach((d) => (exerciciosPorDia[d] || []).forEach((n) => existentes.add(n)));
-  existentes.delete(de);
-  if ([...existentes].some((n) => n.toLowerCase() === para.toLowerCase())) {
-    input.classList.add('is-invalid');
-    $('#novo-erro').textContent = 'Já existe um exercício com esse nome.';
-    $('#novo-erro').hidden = false;
-    return;
-  }
+  const outros = todosOsExercicios().filter((n) => n !== de);
+  const igual = outros.find((n) => n.toLowerCase() === para.toLowerCase());
+  if (de && igual) { erroEditor('Já existe um exercício com esse nome.'); return; }
+  let dias = DIAS.filter((d) => estado.treinosSheet.has(d));
+  if (!de && !dias.length) { erroEditor('Escolha em qual treino ele entra.', null); return; }
 
-  const padrao = lerPadraoDoSheet();
-  if (para !== de) {
+  // Novo com um nome que já existe: é o mesmo exercício, entra também nos treinos escolhidos.
+  const nome = !de && igual ? igual : para;
+  if (!de && igual) dias = DIAS.filter((d) => dias.includes(d) || treinosDe(igual).includes(d));
+  if (de && para !== de) {
     DIAS.forEach((d) => {
       exerciciosPorDia[d] = (exerciciosPorDia[d] || []).map((n) => (n === de ? para : n));
     });
-    gravarExercicios();
     cache.forEach((s) => { if (s.exercicio === de) s.exercicio = para; });
     gravarCache();
     enfileirarRenomear(de, para);
     if (estado.exercicio === de) estado.exercicio = para;
+    if (estado.grafEx === de) estado.grafEx = para;
+    const descanso = descansoAtivo();
+    if (descanso && descanso.exercicio === de) store.gravar(CHAVES.descanso, { ...descanso, exercicio: para });
     gravarPadrao(de, { reps: null, carga: null });
+    gravarExtras(de, null);
   }
-  gravarPadrao(para, padrao);
-  enfileirarExercicio(para);
+
+  const removidos = new Set(store.ler(CHAVES.removidos, []));
+  DIAS.forEach((d) => {
+    const lista = exerciciosPorDia[d] || (exerciciosPorDia[d] = []);
+    const k = `${d}|${nome.toLowerCase()}`;
+    if (dias.includes(d)) {
+      if (!lista.includes(nome)) lista.push(nome);
+      removidos.delete(k);
+    } else if (lista.includes(nome)) {
+      exerciciosPorDia[d] = lista.filter((n) => n !== nome);
+      removidos.add(k);
+    }
+  });
+  gravarExercicios();
+  store.gravar(CHAVES.removidos, [...removidos]);
+
+  // Novo sem mexer nas roletas não apaga o padrão de um exercício que já existia.
+  const padrao = lerPadraoDoSheet();
+  if (de || padrao.reps != null || padrao.carga != null) gravarPadrao(nome, padrao);
+  gravarExtras(nome, { ...estado.extrasSheet, nota: $('#ed-nota').value.trim().slice(0, 200) });
+  enfileirarExercicio(nome);
 
   vibrar(10);
   fecharSheet();
-  renderTreino();
+  if (estado.tela === 'treino') renderTreino();
+  if (estado.tela === 'exercicio') renderExercicio();
+  if (estado.tela === 'exercicios') renderCatalogo();
   processarFila();
+}
+
+function ligarEditorExercicio() {
+  const input = $('#foto-input');
+  $('#foto-btn').addEventListener('click', () => { vibrar(5); input.click(); });
+  input.addEventListener('change', async () => {
+    const arq = input.files && input.files[0];
+    input.value = '';
+    if (!arq) return;
+    try {
+      estado.extrasSheet.foto = await lerFoto(arq);
+      renderEditorExtras();
+      if (!MOVE_REDUZIDO()) $('#foto-img').animate([{ opacity: 0, transform: 'scale(0.94)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+    } catch (e) {
+      erroEditor('Não deu para abrir essa foto. Tente outra.', null);
+    }
+  });
+  $('#foto-remover').addEventListener('click', () => { vibrar(5); estado.extrasSheet.foto = null; renderEditorExtras(); });
+  $('#ed-treinos').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    vibrar(5);
+    const d = b.dataset.dia;
+    if (estado.treinosSheet.has(d)) estado.treinosSheet.delete(d); else estado.treinosSheet.add(d);
+    if (!$('#novo-erro').hidden && !$('#novo-nome').classList.contains('is-invalid')) $('#novo-erro').hidden = true;
+    renderEditorExtras();
+  });
+  const box = $('#ed-descanso');
+  OPCOES_DESCANSO.forEach((seg) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.seg = seg;
+    b.textContent = fmtDescanso(seg);
+    b.setAttribute('aria-label', seg ? `Descanso de ${fmtDescanso(seg)}` : 'Sem descanso');
+    box.appendChild(b);
+  });
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    vibrar(5);
+    estado.extrasSheet.descanso = Number(b.dataset.seg);
+    renderEditorExtras();
+  });
 }
 
 let timerSheet = null;
@@ -1264,27 +1454,6 @@ function ligarArrasteSheet(grab = $('#sheet-grab'), sheet = $('#sheet-novo')) {
   grab.addEventListener('pointercancel', (e) => soltar(e, true));
 }
 
-function adicionarExercicio(nomeBruto) {
-  const nome = normalizarNome(nomeBruto);
-  const input = $('#novo-nome');
-  if (!nome) { input.classList.add('is-invalid'); input.focus(); return; }
-  const lista = exerciciosPorDia[estado.dia] || (exerciciosPorDia[estado.dia] = []);
-  if (!lista.some((n) => n.toLowerCase() === nome.toLowerCase())) {
-    lista.push(nome);
-    gravarExercicios();
-  }
-  // Campos vazios não apagam o padrão de um exercício que já existe em outro treino.
-  const padrao = lerPadraoDoSheet();
-  if (padrao.reps != null || padrao.carga != null) gravarPadrao(nome, padrao);
-  const chaveRemovido = `${estado.dia}|${nome.toLowerCase()}`;
-  store.gravar(CHAVES.removidos, store.ler(CHAVES.removidos, []).filter((k) => k !== chaveRemovido));
-  enfileirarExercicio(lista.find((n) => n.toLowerCase() === nome.toLowerCase()));
-  processarFila();
-  vibrar(10);
-  fecharSheet();
-  renderTreino();
-}
-
 /* No iOS o teclado cobre elementos fixos; sobe o sheet junto com ele. */
 function ajustarSheetAoTeclado() {
   const vv = window.visualViewport;
@@ -1357,6 +1526,12 @@ function renderAnel(feitas, animarNova) {
 
 function renderExercicio({ animarNova = false } = {}) {
   $('#ex-nome').textContent = estado.exercicio;
+  const ext = extrasDe(estado.exercicio);
+  const foto = $('#ex-foto');
+  foto.hidden = !ext.foto;
+  if (ext.foto) foto.firstChild.src = ext.foto;
+  $('#ex-nota').hidden = !ext.nota;
+  $('#ex-nota').lastElementChild.textContent = ext.nota || '';
   $('#ex-back-label').textContent = NOMES_TREINO[estado.dia];
 
   const feitas = seriesHoje(estado.dia, estado.exercicio);
@@ -1487,6 +1662,8 @@ function registrarSerie() {
   enfileirarInsert(serie);
 
   vibrar(18);
+  liberarSom();
+  comecarDescanso(estado.exercicio, estado.dia);
   feedbackRegistro(serie);
   renderExercicio({ animarNova: true });
   atualizarAoVivo();
@@ -1544,6 +1721,7 @@ function desfazerUltima() {
   };
 
   vibrar(10);
+  pararDescanso();
   if (chip) { chip.classList.add('is-leaving'); setTimeout(aplicar, 170); }
   else aplicar();
 }
@@ -1611,9 +1789,12 @@ function finalizarTreino() {
   if (!a) return;
   const series = seriesDoAtivo(a);
   const tempo = Date.now() - Date.parse(a.inicio);
+  const resumo = series.length ? montarResumo(a, series, Date.now()) : null;
   store.gravar(CHAVES.ativo, null);
+  pararDescanso();
   vibrar(25);
   atualizarAoVivo();
+  if (resumo) setTimeout(() => { if (!sheetAberto) abrirResumo(resumo); }, 260);
 
   // O botão mostra o resumo por um instante antes de voltar a "Começar treino".
   const btn = $('#btn-treino');
@@ -1685,6 +1866,565 @@ function abrirTreinoAtivo() {
   estado.dia = a.dia;
   vibrar(8);
   irPara('treino');
+}
+
+
+/* =====================================================================
+   4d3. DESCANSO ENTRE SÉRIES
+   Registrar uma série começa a contagem do descanso daquele exercício. O anel da tela vira
+   a contagem regressiva; nas outras telas ela aparece na cápsula do treino. A conta vem do
+   relógio (início e fim guardados), então voltar ao app depois de bloquear mostra o certo.
+   Com o app aberto, no fim o celular vibra, toca um sinal e um aviso desce do alto.
+   ===================================================================== */
+
+let timerDescanso = null;
+let segundoMostrado = null;
+let audioDescanso = null;
+let travaTela = null;
+let timerAviso = null;
+
+function descansoAtivo() { return store.ler(CHAVES.descanso, null); }
+const descansoDe = (nome) => extrasDe(nome).descanso ?? DESCANSO_PADRAO;
+
+// O som só toca se o áudio foi liberado por um toque (regra do iPhone): libera ao registrar.
+function liberarSom() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!audioDescanso) audioDescanso = new Ctx();
+    if (audioDescanso.state === 'suspended') audioDescanso.resume();
+  } catch (e) { /* sem som, tudo bem */ }
+}
+
+function tocarSinal() {
+  const ctx = audioDescanso;
+  if (!ctx || ctx.state !== 'running') return;
+  const t = ctx.currentTime;
+  [[880, 0], [1320, 0.16]].forEach(([freq, atraso]) => {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, t + atraso);
+    g.gain.exponentialRampToValueAtTime(0.22, t + atraso + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + atraso + 0.28);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(t + atraso);
+    osc.stop(t + atraso + 0.3);
+  });
+}
+
+function vibrarFim() {
+  try {
+    if (navigator.vibrate) { navigator.vibrate([180, 90, 180, 90, 260]); return; }
+  } catch (e) { /* segue para o háptico do iPhone */ }
+  [0, 170, 340].forEach((ms) => setTimeout(() => vibrar(), ms));
+}
+
+// Tela acesa durante o descanso: assim o aviso toca em vez de o iPhone bloquear.
+async function manterTelaAcesa(sim) {
+  try {
+    if (sim && !travaTela && navigator.wakeLock && document.visibilityState === 'visible') {
+      travaTela = await navigator.wakeLock.request('screen');
+      travaTela.addEventListener('release', () => { travaTela = null; });
+    } else if (!sim && travaTela) {
+      const t = travaTela;
+      travaTela = null;
+      await t.release();
+    }
+  } catch (e) { travaTela = null; }
+}
+
+function comecarDescanso(nome, dia) {
+  const seg = descansoDe(nome);
+  if (!seg) { pararDescanso(); return; }
+  const agora = Date.now();
+  store.gravar(CHAVES.descanso, { inicio: agora, fim: agora + seg * 1000, exercicio: nome, dia });
+  renderDescanso({ animarArco: true });
+}
+
+function ajustarDescanso(seg) {
+  const d = descansoAtivo();
+  if (!d) return;
+  vibrar(5);
+  const agora = Date.now();
+  d.fim = Math.max(agora + 1000, d.fim + seg * 1000);
+  // Mais tempo do que o total de antes: a volta inteira passa a valer o novo total.
+  if (d.fim - d.inicio < d.fim - agora) d.inicio = agora;
+  store.gravar(CHAVES.descanso, d);
+  renderDescanso({ animarArco: true });
+}
+
+function pararDescanso() {
+  if (!descansoAtivo()) return;
+  store.gravar(CHAVES.descanso, null);
+  renderDescanso();
+}
+
+/* O que o descanso mostra em cada lugar. Chamado ao começar, ajustar, trocar de tela e a cada tique. */
+function renderDescanso({ animarArco = false } = {}) {
+  const d = descansoAtivo();
+  const naTela = !!d && estado.tela === 'exercicio';
+  const head = $('#ex-head');
+  const antes = head.classList.contains('is-descanso');
+  head.classList.toggle('is-descanso', naTela);
+  head.dataset.dia = d ? d.dia : estado.dia || '';
+  ['#desc-menos', '#desc-mais', '#desc-centro'].forEach((sel) => { $(sel).tabIndex = naTela ? 0 : -1; });
+  document.body.classList.toggle('descansando', !!d);
+  $('#ao-vivo-desc').hidden = !d;
+
+  if (!d) {
+    clearInterval(timerDescanso);
+    timerDescanso = null;
+    segundoMostrado = null;
+    $('#desc-arco').getAnimations().forEach((a) => a.cancel());
+    manterTelaAcesa(false);
+    return;
+  }
+  manterTelaAcesa(true);
+  if (naTela && (animarArco || !antes)) animarArcoDescanso(d);
+  tickDescanso();
+  if (!timerDescanso) timerDescanso = setInterval(tickDescanso, 250);
+}
+
+// O arco esvazia sozinho até o fim (animação linear do navegador, sem trabalho a cada quadro).
+function animarArcoDescanso(d) {
+  const arco = $('#desc-arco');
+  arco.getAnimations().forEach((a) => a.cancel());
+  const agora = Date.now();
+  const total = Math.max(1, d.fim - d.inicio);
+  const resta = Math.max(0, d.fim - agora);
+  const de = 100 - (resta / total) * 100;
+  arco.animate([{ strokeDashoffset: -de }, { strokeDashoffset: -100 }], { duration: resta, easing: 'linear', fill: 'forwards' });
+}
+
+function tickDescanso() {
+  const d = descansoAtivo();
+  if (!d) { renderDescanso(); return; }
+  const resta = d.fim - Date.now();
+  if (resta <= 0) { terminarDescanso(d, -resta); return; }
+  const seg = Math.ceil(resta / 1000);
+  if (seg === segundoMostrado) return;
+  segundoMostrado = seg;
+  const txt = fmtDescanso(seg);
+  $('#desc-tempo').textContent = txt;
+  $('#ao-vivo-desc-tempo').textContent = txt;
+  $('#desc-centro').setAttribute('aria-label', `Descanso: faltam ${seg} segundos. Toque para pular`);
+}
+
+function terminarDescanso(d, atrasoMs) {
+  store.gravar(CHAVES.descanso, null);
+  const aberto = document.visibilityState === 'visible';
+  // Acabou com o app aberto (ou há pouco): vibra e toca. Se faz tempo, só avisa há quanto.
+  if (aberto && atrasoMs < 3000) { vibrarFim(); tocarSinal(); }
+  mostrarAvisoDescanso(d, atrasoMs);
+  const head = $('#ex-head');
+  if (estado.tela === 'exercicio' && !MOVE_REDUZIDO()) {
+    head.classList.add('is-fim-desc');
+    setTimeout(() => head.classList.remove('is-fim-desc'), 700);
+  }
+  renderDescanso();
+}
+
+function mostrarAvisoDescanso(d, atrasoMs) {
+  const aviso = $('#aviso-desc');
+  const feitas = seriesHoje(d.dia, d.exercicio).length;
+  const atraso = Math.round(atrasoMs / 1000);
+  $('#aviso-desc-tit').textContent = atraso >= 5 ? `Descanso acabou há ${fmtDescanso(atraso)}` : 'Descanso acabou';
+  $('#aviso-desc-sub').textContent = `Série ${feitas + 1} · ${d.exercicio}`;
+  $('#aviso-desc-ic').dataset.dia = d.dia;
+  aviso.dataset.exercicio = d.exercicio;
+  aviso.dataset.dia = d.dia;
+  $('#aviso-desc-anuncio').textContent = `Descanso acabou. Série ${feitas + 1} de ${d.exercicio}.`;
+  clearTimeout(timerAviso);
+  aviso.getAnimations().forEach((a) => a.cancel());
+  aviso.hidden = false;
+  aviso.animate(MOVE_REDUZIDO()
+    ? [{ opacity: 0 }, { opacity: 1 }]
+    : [{ transform: 'translateY(calc(-100% - 24px))' }, { transform: 'none' }],
+  { duration: MOVE_REDUZIDO() ? 160 : 340, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+  timerAviso = setTimeout(esconderAvisoDescanso, 4500);
+}
+
+function esconderAvisoDescanso() {
+  const aviso = $('#aviso-desc');
+  clearTimeout(timerAviso);
+  if (aviso.hidden) return;
+  // Sai pelo mesmo caminho por onde entrou: para cima.
+  aviso.animate(MOVE_REDUZIDO()
+    ? [{ opacity: 1 }, { opacity: 0 }]
+    : [{ transform: 'none' }, { transform: 'translateY(calc(-100% - 24px))' }],
+  { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }).finished
+    .then(() => { aviso.hidden = true; }).catch(() => {});
+}
+
+function ligarDescanso() {
+  $('#desc-menos').addEventListener('click', () => ajustarDescanso(-15));
+  $('#desc-mais').addEventListener('click', () => ajustarDescanso(15));
+  $('#desc-centro').addEventListener('click', () => { vibrar(8); pararDescanso(); });
+  $('#aviso-desc').addEventListener('click', () => {
+    const aviso = $('#aviso-desc');
+    esconderAvisoDescanso();
+    const { exercicio, dia } = aviso.dataset;
+    if (exercicio && (estado.tela !== 'exercicio' || estado.exercicio !== exercicio) && !sheetAberto) {
+      estado.dia = dia;
+      abrirExercicio(exercicio);
+    }
+  });
+  // Arrastar o aviso para cima também fecha.
+  let y0 = null;
+  $('#aviso-desc').addEventListener('pointerdown', (e) => { y0 = e.clientY; });
+  $('#aviso-desc').addEventListener('pointermove', (e) => { if (y0 != null && e.clientY - y0 < -12) { y0 = null; esconderAvisoDescanso(); } });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') renderDescanso({ animarArco: true });
+    else segundoMostrado = null;
+  });
+}
+
+/* Foto do exercício em tamanho grande, crescendo a partir da miniatura. */
+function abrirFotoZoom(origem, src) {
+  const zoom = $('#foto-zoom');
+  const img = zoom.querySelector('img');
+  img.src = src;
+  zoom.hidden = false;
+  if (MOVE_REDUZIDO()) { zoom.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 }); return; }
+  const r = origem.getBoundingClientRect();
+  const alvo = img.getBoundingClientRect();
+  const dx = r.left + r.width / 2 - (alvo.left + alvo.width / 2);
+  const dy = r.top + r.height / 2 - (alvo.top + alvo.height / 2);
+  const esc = r.width / alvo.width;
+  zoom.animate([{ backgroundColor: 'rgba(17,18,20,0)' }, { backgroundColor: 'rgba(17,18,20,0.82)' }], { duration: 260, easing: 'ease-out' });
+  img.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${esc})`, borderRadius: '40%' }, { transform: 'none', borderRadius: '24px' }],
+    { duration: 320, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+}
+
+function fecharFotoZoom() {
+  const zoom = $('#foto-zoom');
+  zoom.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: 'ease-out' }).finished
+    .then(() => { zoom.hidden = true; }).catch(() => {});
+}
+
+
+/* =====================================================================
+   4d4. RESUMO AO TERMINAR O TREINO
+   Ao finalizar, abre um cartão com duração, volume, séries, a variação contra o último
+   treino igual e os recordes do dia. "Compartilhar" desenha o cartão numa imagem (canvas)
+   e abre o menu do iPhone, de onde dá para salvar nas Fotos ou mandar para alguém.
+   ===================================================================== */
+
+let resumoAtual = null;
+
+const rmDe = (s) => (s.carga_kg == null ? 0 : s.carga_kg * (1 + s.repeticoes / 30));
+
+function montarResumo(a, series, fimMs) {
+  const chave = chaveData(a.inicio);
+  const porEx = new Map();
+  [...series].sort((x, y) => x.criado_em.localeCompare(y.criado_em)).forEach((s) => {
+    if (!porEx.has(s.exercicio)) porEx.set(s.exercicio, []);
+    porEx.get(s.exercicio).push(s);
+  });
+
+  const exercicios = [...porEx.entries()].map(([nome, ls]) => {
+    const volume = volumeDe(ls);
+    const melhor = ls.reduce((m, s) => ((s.carga_kg ?? -1) > (m.carga_kg ?? -1) || ((s.carga_kg ?? -1) === (m.carga_kg ?? -1) && s.repeticoes > m.repeticoes) ? s : m));
+    // Recorde: comparado com tudo o que veio antes deste treino, em qualquer treino.
+    const antes = cache.filter((s) => s.exercicio === nome && s.criado_em < a.inicio);
+    let recorde = null;
+    if (antes.length) {
+      const cargaHoje = Math.max(...ls.map((s) => s.carga_kg ?? 0));
+      const cargaAntes = Math.max(...antes.map((s) => s.carga_kg ?? 0));
+      const rmHoje = Math.max(...ls.map(rmDe));
+      const rmAntes = Math.max(...antes.map(rmDe));
+      const volAntes = Math.max(0, ...sessoesPorData(antes).map((x) => x.volume));
+      if (cargaHoje > 0 && cargaHoje > cargaAntes) recorde = { tipo: 'Carga', valor: `${fmtKg(cargaHoje)} kg` };
+      else if (rmHoje > 0 && rmHoje > rmAntes + 0.01) recorde = { tipo: '1RM', valor: `${fmtKg(Math.round(rmHoje * 10) / 10)} kg` };
+      else if (volume > 0 && volume > volAntes) recorde = { tipo: 'Volume', valor: fmtVolume(volume) };
+    }
+    return { nome, series: ls.length, volume, melhor, recorde };
+  });
+
+  return {
+    dia: a.dia,
+    chave,
+    inicio: Date.parse(a.inicio),
+    fim: fimMs,
+    duracao: fimMs - Date.parse(a.inicio),
+    volume: volumeDe(series),
+    series: series.length,
+    reps: series.reduce((t, s) => t + s.repeticoes, 0),
+    pct: volumeTreinoVsAnterior().get(`${a.dia}|${chave}`),
+    exercicios,
+    recordes: exercicios.filter((e) => e.recorde),
+  };
+}
+
+const fmtDuracao = (ms) => {
+  const min = Math.max(1, Math.round(ms / 60000));
+  return min >= 60 ? `${Math.floor(min / 60)} h ${pad2(min % 60)}` : `${min} min`;
+};
+const horaDe = (ms) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const fmtMelhor = (s) => (s.carga_kg == null ? `${s.repeticoes} reps` : `${s.repeticoes} × ${fmtKg(s.carga_kg)} kg`);
+
+function textoPct(pct) {
+  if (pct == null) return null;
+  const n = Math.round(pct);
+  return { n, txt: n > 0 ? `▲ ${n}%` : n < 0 ? `▼ ${-n}%` : '= igual', tipo: n > 0 ? 'is-up' : n < 0 ? 'is-down' : '' };
+}
+
+function abrirResumo(r) {
+  resumoAtual = r;
+  const card = $('#resumo-card');
+  card.dataset.dia = r.dia;
+  $('#resumo-treino').textContent = NOMES_TREINO[r.dia];
+  $('#resumo-quando').textContent = `${capitalizar(dataCurta(parseChave(r.chave)))} · ${horaDe(r.inicio)}–${horaDe(r.fim)}`;
+  $('#resumo-duracao').textContent = fmtDuracao(r.duracao);
+  $('#resumo-volume').textContent = fmtVolume(r.volume);
+  $('#resumo-series').textContent = r.series;
+
+  const vs = $('#resumo-vs');
+  const p = textoPct(r.pct);
+  vs.hidden = !p;
+  if (p) {
+    vs.className = `resumo-vs ${p.tipo}`;
+    vs.innerHTML = '<b></b><span></span>';
+    vs.firstChild.textContent = p.txt;
+    vs.lastChild.textContent = `vs último ${NOMES_TREINO[r.dia]}`;
+  }
+
+  const rec = $('#resumo-recordes');
+  rec.hidden = !r.recordes.length;
+  rec.replaceChildren();
+  if (r.recordes.length) {
+    const t = document.createElement('p');
+    t.className = 'resumo-rec-tit';
+    t.innerHTML = '<span aria-hidden="true">★</span><span></span>';
+    t.lastChild.textContent = r.recordes.length === 1 ? '1 recorde' : `${r.recordes.length} recordes`;
+    rec.appendChild(t);
+    r.recordes.forEach((e) => {
+      const l = document.createElement('div');
+      l.className = 'resumo-rec';
+      l.innerHTML = '<span class="resumo-rec-nome"></span><span class="resumo-rec-tipo"></span><b></b>';
+      l.children[0].textContent = e.nome;
+      l.children[1].textContent = e.recorde.tipo;
+      l.children[2].textContent = e.recorde.valor;
+      rec.appendChild(l);
+    });
+  }
+
+  const exs = $('#resumo-exs');
+  exs.replaceChildren();
+  r.exercicios.forEach((e) => {
+    const l = document.createElement('div');
+    l.className = 'resumo-ex';
+    l.innerHTML = '<span class="resumo-ex-nome"></span><span class="resumo-ex-melhor"></span><b></b>';
+    l.children[0].textContent = e.nome;
+    l.children[1].textContent = `${e.series}× · ${fmtMelhor(e.melhor)}`;
+    l.children[2].textContent = e.volume ? fmtVolume(e.volume) : `${e.series} séries`;
+    exs.appendChild(l);
+  });
+
+  $('#resumo-compartilhar').disabled = false;
+  mostrarSheet($('#sheet-resumo'));
+  $('#sheet-resumo').scrollTop = 0;
+  // Momento raro e de conquista: as partes do cartão entram em sequência.
+  if (!MOVE_REDUZIDO()) {
+    [...card.children].forEach((el, i) => {
+      if (el.hidden) return;
+      el.animate([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }],
+        { duration: 360, delay: 120 + i * 60, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'backwards' });
+    });
+  }
+}
+
+/* ---------- A imagem para compartilhar (1080 px de largura, desenhada à mão no canvas) ---------- */
+
+const COR_TREINO = { A: '#F57E20', B: '#0E9AA7', C: '#EF4149', D: '#5B63EE' };
+
+function carregarImagem(src) {
+  return new Promise((ok, falha) => {
+    const i = new Image();
+    i.onload = () => ok(i);
+    i.onerror = falha;
+    i.src = src;
+  });
+}
+
+// O ícone do treino é uma máscara preta: pinta de branco num canvas à parte.
+async function iconeBranco(dia, tam) {
+  const img = await carregarImagem(`icons/treino-${dia.toLowerCase()}.svg`);
+  const c = document.createElement('canvas');
+  c.width = tam; c.height = tam;
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0, tam, tam);
+  g.globalCompositeOperation = 'source-in';
+  g.fillStyle = '#FFFFFF';
+  g.fillRect(0, 0, tam, tam);
+  return c;
+}
+
+function caixa(g, x, y, w, h, r, cor) {
+  g.beginPath();
+  g.roundRect(x, y, w, h, r);
+  g.fillStyle = cor;
+  g.fill();
+}
+
+function textoCortado(g, txt, x, y, max) {
+  if (g.measureText(txt).width <= max) { g.fillText(txt, x, y); return; }
+  let t = txt;
+  while (t.length > 1 && g.measureText(`${t}…`).width > max) t = t.slice(0, -1);
+  g.fillText(`${t.trimEnd()}…`, x, y);
+}
+
+async function desenharResumo(r) {
+  const F = '"Space Grotesk", -apple-system, system-ui, sans-serif';
+  await Promise.all(['400', '500', '700'].map((p) => document.fonts.load(`${p} 40px "Space Grotesk"`).catch(() => {})));
+  const W = 1080, M = 72;
+  const exs = r.exercicios.slice(0, 8);
+  const H = 560 + 250 + (r.pct != null ? 120 : 0) + (r.recordes.length ? 110 + r.recordes.slice(0, 4).length * 76 : 0)
+    + 90 + exs.length * 92 + (r.exercicios.length > exs.length ? 60 : 0) + 170;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const cor = COR_TREINO[r.dia];
+
+  g.fillStyle = '#F6F5F3';
+  g.fillRect(0, 0, W, H);
+
+  // Faixa do treino, com o ícone e o nome
+  caixa(g, 0, 0, W, 520, 0, cor);
+  g.fillStyle = 'rgba(255,255,255,0.12)';
+  g.beginPath(); g.arc(W - 90, 90, 260, 0, Math.PI * 2); g.fill();
+  caixa(g, M, 96, 168, 168, 48, 'rgba(255,255,255,0.22)');
+  g.drawImage(await iconeBranco(r.dia, 120), M + 24, 120, 120, 120);
+  g.fillStyle = '#FFFFFF';
+  g.font = `700 92px ${F}`;
+  g.fillText(NOMES_TREINO[r.dia], M, 380);
+  g.font = `500 40px ${F}`;
+  g.globalAlpha = 0.88;
+  g.fillText(`${capitalizar(dataCurta(parseChave(r.chave)))} · ${horaDe(r.inicio)}–${horaDe(r.fim)}`, M, 450);
+  g.globalAlpha = 1;
+
+  // Três números grandes
+  let y = 560;
+  const col = (W - 2 * M - 2 * 24) / 3;
+  [['Duração', fmtDuracao(r.duracao)], ['Volume', fmtVolume(r.volume)], ['Séries', String(r.series)]].forEach(([rot, val], i) => {
+    const x = M + i * (col + 24);
+    caixa(g, x, y, col, 210, 40, '#FFFFFF');
+    g.fillStyle = 'rgba(22,24,29,0.6)';
+    g.font = `500 34px ${F}`;
+    g.fillText(rot, x + 36, y + 70);
+    g.fillStyle = '#16181D';
+    g.font = `700 ${val.length > 7 ? 54 : 66}px ${F}`;
+    g.fillText(val, x + 36, y + 160);
+  });
+  y += 250;
+
+  const p = textoPct(r.pct);
+  if (p) {
+    const fundo = p.n > 0 ? 'rgba(31,157,74,0.14)' : p.n < 0 ? 'rgba(226,59,68,0.14)' : '#ECEAE6';
+    const tinta = p.n > 0 ? '#1F9D4A' : p.n < 0 ? '#E23B44' : '#16181D';
+    g.font = `700 46px ${F}`;
+    const wTag = g.measureText(p.txt).width + 56;
+    caixa(g, M, y, wTag, 84, 42, fundo);
+    g.fillStyle = tinta;
+    g.fillText(p.txt, M + 28, y + 58);
+    g.fillStyle = 'rgba(22,24,29,0.72)';
+    g.font = `500 38px ${F}`;
+    g.fillText(`vs último ${NOMES_TREINO[r.dia]}`, M + wTag + 24, y + 56);
+    y += 120;
+  }
+
+  if (r.recordes.length) {
+    g.fillStyle = '#F26B1D';
+    g.font = `700 46px ${F}`;
+    g.fillText(`★ ${r.recordes.length === 1 ? '1 recorde' : `${r.recordes.length} recordes`}`, M, y + 50);
+    y += 90;
+    r.recordes.slice(0, 4).forEach((e) => {
+      g.fillStyle = '#16181D';
+      g.font = `500 38px ${F}`;
+      textoCortado(g, e.nome, M, y + 44, 560);
+      g.fillStyle = 'rgba(22,24,29,0.6)';
+      g.font = `500 32px ${F}`;
+      g.textAlign = 'right';
+      g.fillText(e.recorde.tipo, W - M - 250, y + 44);
+      g.fillStyle = '#16181D';
+      g.font = `700 40px ${F}`;
+      g.fillText(e.recorde.valor, W - M, y + 44);
+      g.textAlign = 'left';
+      y += 76;
+    });
+    y += 20;
+  }
+
+  // Exercícios do treino
+  g.fillStyle = '#16181D';
+  g.font = `700 44px ${F}`;
+  g.fillText('Exercícios', M, y + 50);
+  y += 90;
+  caixa(g, M - 24, y - 10, W - 2 * M + 48, exs.length * 92 + 20, 40, '#FFFFFF');
+  exs.forEach((e, i) => {
+    const ly = y + i * 92;
+    if (i) { g.fillStyle = 'rgba(17,18,20,0.08)'; g.fillRect(M, ly, W - 2 * M, 2); }
+    g.fillStyle = '#16181D';
+    g.font = `500 38px ${F}`;
+    textoCortado(g, e.nome, M, ly + 58, 560);
+    g.textAlign = 'right';
+    g.font = `700 40px ${F}`;
+    g.fillText(e.volume ? fmtVolume(e.volume) : `${e.series} séries`, W - M, ly + 58);
+    g.textAlign = 'left';
+  });
+  y += exs.length * 92 + 20;
+  if (r.exercicios.length > exs.length) {
+    g.fillStyle = 'rgba(22,24,29,0.6)';
+    g.font = `500 34px ${F}`;
+    g.fillText(`e mais ${r.exercicios.length - exs.length}`, M, y + 44);
+    y += 60;
+  }
+
+  // Assinatura
+  try {
+    const logo = await carregarImagem('icons/icon.svg');
+    g.drawImage(logo, M, H - 130, 72, 72);
+  } catch (e) { /* sem logo, só o nome */ }
+  g.fillStyle = '#16181D';
+  g.font = `700 40px ${F}`;
+  g.fillText('FastRep', M + 92, H - 80);
+
+  return new Promise((ok) => c.toBlob(ok, 'image/png'));
+}
+
+async function compartilharResumo() {
+  if (!resumoAtual) return;
+  const btn = $('#resumo-compartilhar');
+  btn.disabled = true;
+  vibrar(8);
+  try {
+    const blob = await desenharResumo(resumoAtual);
+    const nome = `fastrep-${resumoAtual.chave}-treino-${resumoAtual.dia.toLowerCase()}.png`;
+    const arquivo = new File([blob], nome, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+      await navigator.share({ files: [arquivo], title: `${NOMES_TREINO[resumoAtual.dia]} no FastRep` });
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = nome;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    }
+  } catch (e) {
+    if (e && e.name !== 'AbortError') console.warn('Não foi possível compartilhar o resumo', e);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function ligarResumo() {
+  ligarArrasteSheet($('#resumo-grab'), $('#sheet-resumo'));
+  $('#resumo-fechar').addEventListener('click', fecharSheet);
+  $('#resumo-compartilhar').addEventListener('click', compartilharResumo);
 }
 
 
@@ -2927,6 +3667,150 @@ function renderGraficos() {
 
 
 /* =====================================================================
+   4h. EXERCÍCIOS CADASTRADOS
+   Todos os exercícios, separados por treino, com foto, padrão de reps × kg, descanso e
+   notas. Tocar abre o editor; o + cria um novo. A busca filtra a cada letra.
+   ===================================================================== */
+
+function criarFotoMini(nome, dia, classe = 'cat-foto') {
+  const ext = extrasDe(nome);
+  const el = document.createElement('span');
+  el.className = classe;
+  el.setAttribute('aria-hidden', 'true');
+  if (ext.foto) {
+    const img = document.createElement('img');
+    img.src = ext.foto;
+    img.alt = '';
+    img.decoding = 'async';
+    el.appendChild(img);
+  } else {
+    el.classList.add('is-vazia');
+    el.dataset.dia = dia || 'A';
+  }
+  return el;
+}
+
+function criarLinhaCatalogo(nome, dia, marcas) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'cat-ex';
+  b.dataset.nome = nome;
+  b.appendChild(criarFotoMini(nome, dia));
+  const info = document.createElement('span');
+  info.className = 'cat-info';
+  const titulo = document.createElement('span');
+  titulo.className = 'cat-nome';
+  if (marcas) titulo.appendChild(nomeMarcado(nome, marcas)); else titulo.textContent = nome;
+  info.appendChild(titulo);
+
+  // Padrão, descanso e nota em ícones, sem frase.
+  const p = padraoDe(nome);
+  const ext = extrasDe(nome);
+  const meta = document.createElement('span');
+  meta.className = 'cat-meta';
+  const item = (svg, txt, rot) => {
+    const s = document.createElement('span');
+    s.innerHTML = svg;
+    s.append(txt);
+    if (rot) s.setAttribute('aria-label', rot);
+    meta.appendChild(s);
+  };
+  const IC_PESO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7v10M3 9.5v5M18 7v10M21 9.5v5M6 12h12"/></svg>';
+  const IC_TEMPO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>';
+  const IC_NOTA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h10l4 4v12H5z"/><path d="M15 4v4h4M8 12h8M8 16h5"/></svg>';
+  if (p.reps != null || p.carga != null) {
+    const txt = p.carga == null ? `${p.reps ?? REPS_PADRAO} reps` : `${p.reps ?? REPS_PADRAO} × ${fmtKg(p.carga)} kg`;
+    item(IC_PESO, txt, `Padrão ${txt}`);
+  }
+  const seg = ext.descanso ?? DESCANSO_PADRAO;
+  item(IC_TEMPO, fmtDescanso(seg), seg ? `Descanso ${fmtDescanso(seg)}` : 'Sem descanso');
+  if (ext.nota) item(IC_NOTA, '', 'Tem nota');
+  info.appendChild(meta);
+  b.appendChild(info);
+  b.insertAdjacentHTML('beforeend', '<svg class="cat-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>');
+  return b;
+}
+
+function renderCatalogo() {
+  const box = $('#cat-lista');
+  const termo = sem($('#cat-busca-input').value.trim()).replace(/\s+/g, ' ');
+  $('#cat-busca-limpar').hidden = !$('#cat-busca-input').value;
+  const todos = todosOsExercicios();
+  box.replaceChildren();
+
+  if (!todos.length) {
+    box.innerHTML = '<p class="empty">Nenhum exercício ainda.<br>Toque em <strong>+</strong> para cadastrar o primeiro.</p>';
+    return;
+  }
+
+  if (termo) {
+    const palavras = termo.split(' ');
+    const achados = todos.map((nome) => {
+      const n = sem(nome.normalize('NFC'));
+      if (!palavras.every((p) => n.includes(p))) return null;
+      const marcas = palavras.map((p) => { const i = (` ${n}`).indexOf(` ${p}`); const ini = i >= 0 ? i : n.indexOf(p); return [ini, ini + p.length]; });
+      return { nome, marcas, rank: n.startsWith(termo) ? 0 : 1 };
+    }).filter(Boolean).sort((a, b) => a.rank - b.rank || a.nome.localeCompare(b.nome, 'pt-BR'));
+    if (!achados.length) {
+      const p = document.createElement('div');
+      p.className = 'graf-res-vazio';
+      p.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8.5 8.5l5 5M13.5 8.5l-5 5"/></svg><span></span>';
+      p.lastChild.textContent = `Nenhum exercício com “${$('#cat-busca-input').value.trim()}”`;
+      box.appendChild(p);
+      return;
+    }
+    const card = document.createElement('div');
+    card.className = 'cat-card';
+    achados.forEach((a) => card.appendChild(criarLinhaCatalogo(a.nome, treinosDe(a.nome)[0], a.marcas)));
+    box.appendChild(card);
+    return;
+  }
+
+  const grupos = DIAS.map((d) => ({ dia: d, nomes: exerciciosPorDia[d] || [] }));
+  const semTreino = todos.filter((n) => !treinosDe(n).length).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  grupos.push({ dia: null, nomes: semTreino });
+  grupos.forEach(({ dia, nomes }) => {
+    if (!nomes.length) return;
+    const sec = document.createElement('section');
+    sec.className = 'cat-grupo';
+    const head = document.createElement('h2');
+    head.className = 'cat-grupo-tit';
+    if (dia) {
+      head.dataset.dia = dia;
+      head.innerHTML = '<span class="hist-badge cat-badge" aria-hidden="true"></span><span></span><b></b>';
+      head.children[1].textContent = NOMES_TREINO[dia];
+    } else {
+      head.innerHTML = '<span class="cat-badge is-sem" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 7v10M3 9.5v5M18 7v10M21 9.5v5M6 12h12"/></svg></span><span>Sem treino</span><b></b>';
+    }
+    head.lastChild.textContent = nomes.length;
+    sec.appendChild(head);
+    const card = document.createElement('div');
+    card.className = 'cat-card';
+    nomes.forEach((n) => card.appendChild(criarLinhaCatalogo(n, dia)));
+    sec.appendChild(card);
+    box.appendChild(sec);
+  });
+}
+
+function ligarCatalogo() {
+  const input = $('#cat-busca-input');
+  input.addEventListener('input', () => { renderCatalogo(); $('#cat-scroll').scrollTop = 0; });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); input.blur(); } });
+  $('#cat-busca-limpar').addEventListener('pointerdown', (e) => e.preventDefault());
+  $('#cat-busca-limpar').addEventListener('click', () => { vibrar(5); input.value = ''; renderCatalogo(); });
+  $('#cat-novo').addEventListener('click', () => { vibrar(8); abrirSheet(); });
+  $('#cat-lista').addEventListener('click', (e) => {
+    const b = e.target.closest('.cat-ex');
+    if (!b) return;
+    vibrar(5);
+    input.blur();
+    abrirEdicao(b.dataset.nome);
+  });
+  $('#cat-scroll').addEventListener('touchmove', () => { if (document.activeElement === input) input.blur(); }, { passive: true });
+}
+
+
+/* =====================================================================
    4g. LOGIN
    Email e senha pelo Supabase Auth. Cada conta só enxerga as próprias linhas (RLS no
    banco). A sessão fica guardada no aparelho, então o app abre direto e funciona offline.
@@ -3026,7 +3910,7 @@ async function enviarLogin(e) {
 }
 
 /* Tudo que este aparelho guardou de uma conta sai antes de outra conta entrar. */
-const CHAVES_DA_CONTA = ['cache', 'fila', 'exercicios', 'padroes', 'migrados', 'removidos', 'ativo'];
+const CHAVES_DA_CONTA = ['cache', 'fila', 'exercicios', 'padroes', 'migrados', 'removidos', 'ativo', 'extras', 'descanso'];
 
 function limparDadosLocais() {
   CHAVES_DA_CONTA.forEach((k) => {
@@ -3405,8 +4289,8 @@ function ligarLogin() {
    5. NAVEGAÇÃO, EVENTOS GLOBAIS E SERVICE WORKER
    ===================================================================== */
 
-const PROFUNDIDADE = { inicio: 0, historico: 1, graficos: 1, treino: 1, exercicio: 2 };
-const ABAS = new Set(['inicio', 'historico', 'graficos']);
+const PROFUNDIDADE = { inicio: 0, historico: 1, graficos: 1, exercicios: 1, treino: 1, exercicio: 2 };
+const ABAS = new Set(['inicio', 'historico', 'graficos', 'exercicios']);
 const rolagens = {};   // posição de cada tela, para voltar ao mesmo ponto da lista
 
 function listaRolavel(view) { return view.querySelector('.scroll-list, .hist-scroll'); }
@@ -3444,8 +4328,10 @@ function mostrar(tela, { animar = true } = {}) {
   if (tela === 'exercicio') { renderExercicio(); posicionarRoletas(); }
   if (tela === 'historico') renderHistorico();
   if (tela === 'graficos') renderGraficos();
+  if (tela === 'exercicios') renderCatalogo();
   atualizarSync();
   atualizarAoVivo();
+  renderDescanso();
 
   const tabbar = $('#tabbar');
   tabbar.classList.toggle('is-off', !ABAS.has(tela));
@@ -3551,10 +4437,9 @@ function iniciar() {
   $('#sheet-remover').addEventListener('click', () => removerExercicioDoDia(estado.editando));
   $('#sheet-novo').addEventListener('submit', (e) => {
     e.preventDefault();
-    const nome = $('#novo-nome').value;
-    if (estado.editando) salvarEdicao(nome);
-    else adicionarExercicio(nome);
+    salvarDoEditor();
   });
+  ligarEditorExercicio();
   $('#novo-nome').addEventListener('input', () => {
     limparErroNome();
     $('#sheet-salvar').disabled = !normalizarNome($('#novo-nome').value);
@@ -3569,6 +4454,11 @@ function iniciar() {
 
   ligarControlesExercicio();
   ligarHistorico();
+  ligarDescanso();
+  ligarResumo();
+  ligarCatalogo();
+  $('#ex-foto').addEventListener('click', () => { vibrar(5); abrirFotoZoom($('#ex-foto'), extrasDe(estado.exercicio).foto); });
+  $('#foto-zoom').addEventListener('click', fecharFotoZoom);
 
   // Conexão
   window.addEventListener('online', sincronizar);

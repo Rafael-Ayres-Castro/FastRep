@@ -40,6 +40,9 @@ create table exercicios (
 );
 ```
 
+## Foto, descanso e notas dos exercícios
+A aba **Exercícios** guarda foto, pesos padrão, descanso entre séries e notas de cada exercício. Para isso ir também para o Supabase (e aparecer nos outros aparelhos), rode uma vez [`supabase/exercicios-extras.sql`](supabase/exercicios-extras.sql): ele só acrescenta as colunas `descanso_seg`, `nota` e `foto` à tabela `exercicios`. Sem elas, o app continua funcionando e guarda esses dados só no aparelho.
+
 ## Contas (login por email e senha)
 Cada conta só vê os próprios treinos: as duas tabelas têm a coluna `user_id` (preenchida pelo banco com `auth.uid()`) e RLS liberando só as linhas do dono. O script de migração está em [`supabase/contas.sql`](supabase/contas.sql): ele adiciona a coluna, passa os dados antigos para uma conta, troca a chave de `exercicios` para `(user_id, nome)` e cria as regras de acesso.
 
