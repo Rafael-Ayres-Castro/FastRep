@@ -1300,16 +1300,20 @@ body.sem-conta .view, body.sem-conta .tabbar, body.sem-conta .ao-vivo { display:
 .ed-treinos { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .ed-treinos button { background: var(--surface-2); box-shadow: none; font-size: 17px; font-weight: 700; transition: background-color 160ms ease, color 160ms ease, transform 160ms var(--ease-out); }
 .ed-treinos button[aria-pressed="true"] { background: var(--cor); color: #FFFFFF; }
-.ed-descanso {
-  display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
-  margin: 0 calc(var(--pad) * -1); padding: 0 var(--pad);
+.ed-desc-card {
+  display: flex; align-items: center; gap: 10px; min-height: 64px;
+  padding: 0 18px; border-radius: var(--r-md); background: var(--surface-2); cursor: text;
 }
-.ed-descanso::-webkit-scrollbar { display: none; }
-.ed-descanso button {
-  flex: 0 0 auto; height: 44px; padding: 0 16px; border-radius: 999px;
-  background: var(--surface-2); font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums;
+.ed-desc-card .ed-tit { flex: 1; font-size: 17px; font-weight: 500; }
+.ed-desc-card:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+.ed-desc-card:has(.is-invalid) { box-shadow: inset 0 0 0 2px var(--danger); }
+.ed-desc-card input {
+  width: 3.2em; height: 48px; padding: 0; border: 0; outline: none; background: none; text-align: right;
+  font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums;
+  user-select: text; -webkit-user-select: text;
 }
-.ed-descanso button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.ed-desc-card input::placeholder { color: var(--placeholder); }
+.ed-desc-unid { font-size: 17px; font-weight: 500; color: var(--text-2); }
 .ed-nota {
   width: 100%; min-height: 84px; padding: 14px 16px; border: 0; border-radius: 18px;
   background: var(--surface-2); font: inherit; font-size: 17px; line-height: 1.35; resize: none; outline: none;

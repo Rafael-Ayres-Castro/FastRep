@@ -1149,6 +1149,7 @@ function removerExercicioDoDia(nome) {
 
 function limparErroNome() {
   $('#novo-nome').classList.remove('is-invalid');
+  $('#ed-descanso').classList.remove('is-invalid');
   $('#novo-erro').hidden = true;
 }
 
@@ -1162,8 +1163,10 @@ function erroEditor(texto, campo = $('#novo-nome')) {
 let roletaPadraoReps = null;
 let roletaPadraoCarga = null;
 
-const DESCANSO_PADRAO = 90;   // segundos, para quem nunca escolheu
-const OPCOES_DESCANSO = [0, 30, 45, 60, 90, 120, 150, 180, 240, 300];
+const DESCANSO_PADRAO = 180;   // segundos, para quem nunca escolheu
+const DESCANSO_MAX_MIN = 30;
+// Minutos digitados no editor: "3", "1,5" (1:30) ou "0" (sem descanso). Vazio = padrão.
+const minutosDoDescanso = (seg) => (seg == null ? '' : fmtKg(Math.round((seg / 60) * 100) / 100));
 const fmtDescanso = (seg) => (seg ? `${Math.floor(seg / 60)}:${pad2(seg % 60)}` : 'Sem');
 
 /* Todos os exercícios: os das listas dos treinos e os que só existem nas séries. */
@@ -1187,6 +1190,8 @@ function prepararSheetExercicio(nome, { dias } = {}) {
   $('#novo-nome').value = nome || '';
   $('#sheet-salvar').disabled = !nome;
   $('#ed-nota').value = ext.nota || '';
+  $('#ed-descanso').value = minutosDoDescanso(ext.descanso);
+  $('#ed-descanso').classList.remove('is-invalid');
   limparErroNome();
   renderEditorExtras();
   mostrarSheet($('#sheet-novo'));
@@ -1210,9 +1215,6 @@ function renderEditorExtras() {
   $('#sheet-badge').dataset.dia = primeiro;
   $('#foto-btn').dataset.dia = primeiro;
   document.querySelectorAll('#ed-treinos button').forEach((b) => b.setAttribute('aria-pressed', String(dias.has(b.dataset.dia))));
-
-  const seg = ext.descanso ?? DESCANSO_PADRAO;
-  document.querySelectorAll('#ed-descanso button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.seg) === seg)));
 }
 
 /* Foto: recorte quadrado no centro, 360 px em JPEG. Fica leve para guardar e sincronizar. */
@@ -1272,6 +1274,15 @@ function salvarDoEditor() {
   const outros = todosOsExercicios().filter((n) => n !== de);
   const igual = outros.find((n) => n.toLowerCase() === para.toLowerCase());
   if (de && igual) { erroEditor('Já existe um exercício com esse nome.'); return; }
+  const campoDesc = $('#ed-descanso');
+  const txtDesc = campoDesc.value.trim();
+  const min = txtDesc ? lerNumero(txtDesc) : null;
+  if (txtDesc && (min == null || min < 0 || min > DESCANSO_MAX_MIN)) {
+    erroEditor(`Descanso: digite os minutos, de 0 a ${DESCANSO_MAX_MIN} (ex.: 3 ou 1,5).`, campoDesc);
+    campoDesc.focus();
+    return;
+  }
+  const descanso = min == null ? null : Math.round(min * 60);
   let dias = DIAS.filter((d) => estado.treinosSheet.has(d));
   if (!de && !dias.length) { erroEditor('Escolha em qual treino ele entra.', null); return; }
 
@@ -1311,7 +1322,7 @@ function salvarDoEditor() {
   // Novo sem mexer nas roletas não apaga o padrão de um exercício que já existia.
   const padrao = lerPadraoDoSheet();
   if (de || padrao.reps != null || padrao.carga != null) gravarPadrao(nome, padrao);
-  gravarExtras(nome, { ...estado.extrasSheet, nota: $('#ed-nota').value.trim().slice(0, 200) });
+  gravarExtras(nome, { ...estado.extrasSheet, descanso, nota: $('#ed-nota').value.trim().slice(0, 200) });
   enfileirarExercicio(nome);
 
   vibrar(10);
@@ -1347,21 +1358,9 @@ function ligarEditorExercicio() {
     if (!$('#novo-erro').hidden && !$('#novo-nome').classList.contains('is-invalid')) $('#novo-erro').hidden = true;
     renderEditorExtras();
   });
-  const box = $('#ed-descanso');
-  OPCOES_DESCANSO.forEach((seg) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.dataset.seg = seg;
-    b.textContent = fmtDescanso(seg);
-    b.setAttribute('aria-label', seg ? `Descanso de ${fmtDescanso(seg)}` : 'Sem descanso');
-    box.appendChild(b);
-  });
-  box.addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    vibrar(5);
-    estado.extrasSheet.descanso = Number(b.dataset.seg);
-    renderEditorExtras();
+  $('#ed-descanso').addEventListener('input', () => {
+    $('#ed-descanso').classList.remove('is-invalid');
+    if (!$('#novo-nome').classList.contains('is-invalid')) $('#novo-erro').hidden = true;
   });
 }
 

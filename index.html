@@ -429,10 +429,11 @@
         <div id="roleta-padrao-carga"></div>
       </div>
     </section>
-    <section class="ed-bloco">
-      <span class="eyebrow ed-tit"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>Descanso entre séries</span>
-      <div class="ed-descanso" id="ed-descanso" role="group" aria-label="Descanso entre séries"></div>
-    </section>
+    <label class="ed-desc-card">
+      <span class="ed-tit"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>Descanso</span>
+      <input id="ed-descanso" type="text" inputmode="decimal" placeholder="3" maxlength="5" autocomplete="off" enterkeyhint="done" aria-label="Descanso entre séries, em minutos. Vazio usa 3 minutos">
+      <span class="ed-desc-unid" aria-hidden="true">min</span>
+    </label>
     <label class="ed-bloco">
       <span class="eyebrow ed-tit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h10l4 4v12H5z"/><path d="M15 4v4h4M8 12h8M8 16h5"/></svg>Notas</span>
       <textarea class="ed-nota" id="ed-nota" rows="2" maxlength="200" placeholder="Ex.: banco na posição 4, pegada fechada" autocapitalize="sentences"></textarea>
