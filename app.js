@@ -398,7 +398,8 @@ const estado = {
   histFoco: null,          // dia tocado no gráfico da tela inicial: o Histórico abre nele
   editando: null,   // nome do exercício aberto no sheet de edição
   padraoSheet: { reps: null, carga: null },   // padrões escolhidos nas roletas do sheet
-  grafFiltro: { ex: null, treino: 'todos', de: null, ate: null },   // filtro da tela Gráficos (datas 'aaaa-mm-dd')
+  grafEx: null,           // exercício buscado na tela Gráficos (null = visão geral)
+  mapaSel: null,          // dia escolhido no mapa do ano ('aaaa-mm-dd')
   grafMetrica: 'rm',
   grafTreino: null,       // treino (A–D) das barras "Volume por treino" nos Gráficos
 };
@@ -2192,246 +2193,7 @@ function ligarAlvos(svg, escolher) {
 
 const sem = (txt) => txt.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
-/* ---------- Filtro: exercício (digitado), treino e período ---------- */
-
-function presetDoFiltro(f = estado.grafFiltro) {
-  if (!f.de && !f.ate) return 'tudo';
-  if (f.ate) return null;
-  for (const n of [7, 30, 90]) {
-    const d = new Date(); d.setDate(d.getDate() - n + 1);
-    if (f.de === chaveData(d)) return String(n);
-  }
-  return null;
-}
-
-function textoDoFiltro(f = estado.grafFiltro) {
-  const partes = [];
-  if (f.ex) partes.push(f.ex);
-  if (f.treino !== 'todos') partes.push(f.ex ? `Treino ${f.treino}` : `Treino ${f.treino} · ${NOMES_TREINO[f.treino].replace(' Day', '')}`);
-  if (!f.ex && f.treino === 'todos') partes.push('Todos os treinos');
-  const preset = presetDoFiltro(f);
-  partes.push(preset === 'tudo' ? 'Todo o período' : preset ? `Últimos ${preset} dias`
-    : `${f.de ? dataCurtinha(f.de) : 'início'} – ${f.ate ? dataCurtinha(f.ate) : 'hoje'}`);
-  return partes.join(' · ');
-}
-
-const filtroAtivo = (f = estado.grafFiltro) => !!(f.ex || f.treino !== 'todos' || f.de || f.ate);
-
-/* As séries que passam no filtro (exercício opcional). */
-function seriesDoFiltro({ comExercicio = true } = {}) {
-  const f = estado.grafFiltro;
-  return cache.filter((s) => {
-    if (f.treino !== 'todos' && s.dia_treino !== f.treino) return false;
-    if (comExercicio && f.ex && s.exercicio !== f.ex) return false;
-    const k = chaveData(s.criado_em);
-    return (!f.de || k >= f.de) && (!f.ate || k <= f.ate);
-  });
-}
-
-function nomesParaFiltro() {
-  const f = estado.grafFiltro;
-  const conta = new Map();
-  cache.forEach((s) => {
-    if (f.treino !== 'todos' && s.dia_treino !== f.treino) return;
-    conta.set(s.exercicio, (conta.get(s.exercicio) || 0) + 1);
-  });
-  return [...conta.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'pt-BR')).map(([n]) => n);
-}
-
-function renderSugestoes() {
-  const input = $('#filtro-ex');
-  const box = $('#filtro-sugestoes');
-  const termo = sem(input.value.trim());
-  const nomes = nomesParaFiltro().filter((n) => !termo || sem(n).includes(termo));
-  box.replaceChildren();
-  const mostrar = document.activeElement === input && !(estado.grafFiltro.ex && estado.grafFiltro.ex === input.value);
-  box.hidden = !mostrar;
-  if (!mostrar) return;
-  if (!nomes.length) {
-    const p = document.createElement('p');
-    p.className = 'sugestao-vazia';
-    p.textContent = 'Nenhum exercício com esse nome.';
-    box.appendChild(p);
-    return;
-  }
-  nomes.slice(0, 8).forEach((n) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'sugestao';
-    b.setAttribute('role', 'option');
-    b.textContent = n;
-    // pointerdown: escolhe antes do campo perder o foco e a lista sumir
-    b.addEventListener('pointerdown', (e) => e.preventDefault());
-    b.addEventListener('click', () => {
-      estado.grafFiltro.ex = n;
-      input.value = n;
-      input.blur();
-      vibrar(5);
-      aplicarFiltro();
-    });
-    box.appendChild(b);
-  });
-}
-
-function renderSheetFiltro() {
-  const f = estado.grafFiltro;
-  const input = $('#filtro-ex');
-  if (document.activeElement !== input) input.value = f.ex || '';
-  $('#filtro-ex-limpar').hidden = !input.value;
-  document.querySelectorAll('#filtro-treino button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.f === f.treino)));
-  const preset = presetDoFiltro();
-  document.querySelectorAll('#filtro-preset button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.p === preset)));
-  const hoje = hojeChave();
-  const de = $('#filtro-de'), ate = $('#filtro-ate');
-  de.value = f.de || '';
-  ate.value = f.ate || '';
-  de.max = f.ate || hoje;
-  ate.max = hoje;
-  ate.min = f.de || '';
-  renderSugestoes();
-}
-
-function aplicarFiltro() {
-  renderSheetFiltro();
-  renderGraficos();
-  $('#graf-scroll').scrollTop = 0;
-}
-
-function ligarFiltroGraficos() {
-  const sheet = $('#sheet-filtro');
-  const input = $('#filtro-ex');
-  $('#graf-filtro-btn').addEventListener('click', () => { vibrar(5); renderSheetFiltro(); mostrarSheet(sheet); });
-  $('#graf-filtro-limpar').addEventListener('click', () => {
-    vibrar(5);
-    estado.grafFiltro = { ex: null, treino: 'todos', de: null, ate: null };
-    aplicarFiltro();
-  });
-  ligarArrasteSheet($('#filtro-grab'), sheet);
-  $('#filtro-ok').addEventListener('click', fecharSheet);
-  $('#filtro-limpar').addEventListener('click', () => {
-    vibrar(5);
-    estado.grafFiltro = { ex: null, treino: 'todos', de: null, ate: null };
-    aplicarFiltro();
-  });
-
-  input.addEventListener('focus', renderSugestoes);
-  input.addEventListener('blur', () => setTimeout(renderSugestoes, 0));
-  input.addEventListener('input', () => {
-    // Nome escrito por inteiro já filtra; enquanto digita, mostra todos os exercícios.
-    const exato = nomesParaFiltro().find((n) => sem(n) === sem(input.value.trim()));
-    const antes = estado.grafFiltro.ex;
-    estado.grafFiltro.ex = exato || null;
-    $('#filtro-ex-limpar').hidden = !input.value;
-    renderSugestoes();
-    if (antes !== estado.grafFiltro.ex) renderGraficos();
-  });
-  input.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    const primeira = $('#filtro-sugestoes .sugestao');
-    if (primeira && !estado.grafFiltro.ex) primeira.click();
-    else input.blur();
-  });
-  $('#filtro-ex-limpar').addEventListener('click', () => {
-    estado.grafFiltro.ex = null;
-    input.value = '';
-    input.focus();
-    aplicarFiltro();
-  });
-
-  $('#filtro-treino').addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    vibrar(5);
-    estado.grafFiltro.treino = b.dataset.f;
-    // Um exercício que não existe neste treino sai do filtro.
-    if (estado.grafFiltro.ex && !nomesParaFiltro().includes(estado.grafFiltro.ex)) estado.grafFiltro.ex = null;
-    aplicarFiltro();
-  });
-  $('#filtro-preset').addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    vibrar(5);
-    if (b.dataset.p === 'tudo') { estado.grafFiltro.de = null; estado.grafFiltro.ate = null; }
-    else {
-      const d = new Date(); d.setDate(d.getDate() - Number(b.dataset.p) + 1);
-      estado.grafFiltro.de = chaveData(d);
-      estado.grafFiltro.ate = null;
-    }
-    aplicarFiltro();
-  });
-  const lerData = (campo, chave) => campo.addEventListener('change', () => {
-    estado.grafFiltro[chave] = campo.value || null;
-    const f = estado.grafFiltro;
-    if (f.de && f.ate && f.de > f.ate) { if (chave === 'de') f.ate = f.de; else f.de = f.ate; }
-    aplicarFiltro();
-  });
-  lerData($('#filtro-de'), 'de');
-  lerData($('#filtro-ate'), 'ate');
-}
-
 /* ---------- Gráficos ---------- */
-
-/* Volume de cada dia treinado: uma barra por dia, na cor do treino (dividida se houve dois),
-   com a média do período tracejada. Tocar numa barra mostra o valor dela na leitura. */
-function criarBarrasVolume(dias) {
-  const box = document.createElement('div');
-  const leitura = document.createElement('p');
-  leitura.className = 'gr-leitura';
-  box.appendChild(leitura);
-  const W = larguraGrafico(), H = 184, esq = 34, topo = 10, base = 24;
-  const media = dias.reduce((t, d) => t + d.total, 0) / dias.length;
-  const marcas = eixoLimpo(0, Math.max(1, ...dias.map((d) => d.total)));
-  const maxY = marcas[marcas.length - 1];
-  const y = (v) => topo + (1 - v / maxY) * (H - topo - base);
-  const vaga = (W - esq) / dias.length;
-  const larg = Math.min(26, Math.max(3, vaga * 0.68));
-  const cada = Math.max(1, Math.ceil(dias.length / 5));
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('class', 'gr-svg');
-  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  let sel = dias.length - 1;
-  const desenhar = () => {
-    const barras = dias.map((d, i) => {
-      const cx = esq + vaga * (i + 0.5), x0 = cx - larg / 2;
-      let acima = y(0);
-      const treinos = Object.keys(d.partes).sort();
-      const partes = treinos.map((t, j) => {
-        const alto = y(0) - y(d.partes[t]);
-        const yTopo = acima - alto;
-        const ultima = j === treinos.length - 1;
-        const r = ultima ? Math.min(4, larg / 2, alto) : 0;
-        acima = yTopo;
-        if (alto <= 0) return '';
-        return `<path data-dia="${t}" style="fill: var(--cor)" d="M${x0} ${yTopo + alto} V${yTopo + r} Q${x0} ${yTopo} ${x0 + r} ${yTopo} H${x0 + larg - r} Q${x0 + larg} ${yTopo} ${x0 + larg} ${yTopo + r} V${yTopo + alto} Z"/>`;
-      }).join('');
-      const rot = (dias.length - 1 - i) % cada === 0
-        ? `<text x="${cx}" y="${H - 6}" text-anchor="middle" font-size="11" fill="${COR_TEXTO}">${dataCurtinha(d.chave)}</text>` : '';
-      const nomes = treinos.map((t) => NOMES_TREINO[t]).join(' e ');
-      return `${partes}${rot}<rect data-i="${i}" x="${esq + vaga * i}" y="0" width="${vaga}" height="${H}" fill="transparent" tabindex="0" role="button" aria-label="${dataCurtinha(d.chave)}, ${nomes}: ${fmtVolume(d.total)}"/>`;
-    }).join('');
-    const yM = y(media);
-    const linhaMedia = dias.length > 1 ? `<line x1="${esq}" x2="${W}" y1="${yM}" y2="${yM}" stroke="${COR_TEXTO}" stroke-dasharray="4 4"/>` : '';
-    const xSel = esq + vaga * (sel + 0.5);
-    const guia = `<line x1="${xSel}" x2="${xSel}" y1="${topo}" y2="${y(0)}" stroke="${COR_GUIA}"/>`;
-    svg.innerHTML = grade(marcas, y, W, esq) + guia + barras + linhaMedia;
-    const atual = dias[sel];
-    leitura.innerHTML = '<strong></strong><span></span>';
-    leitura.firstChild.textContent = fmtVolume(atual.total);
-    const nomes = Object.keys(atual.partes).sort().map((t) => NOMES_TREINO[t]).join(' e ');
-    const vsMedia = dias.length > 1 && media ? ` · ${Math.round((atual.total / media - 1) * 100) >= 0 ? '+' : ''}${Math.round((atual.total / media - 1) * 100)}% da média` : '';
-    leitura.lastChild.textContent = `${capitalizar(dataCurta(parseChave(atual.chave)))} · ${nomes}${vsMedia}`;
-    ligarAlvos(svg, (i) => { sel = i; vibrar(5); desenhar(); });
-  };
-  desenhar();
-  box.appendChild(svg);
-  const leg = document.createElement('p');
-  leg.className = 'gr-sub gr-legenda-media';
-  leg.innerHTML = '<i aria-hidden="true"></i><span></span>';
-  leg.lastChild.textContent = `Média ${fmtVolume(media)} por dia`;
-  if (dias.length > 1) box.appendChild(leg);
-  return box;
-}
 
 /* Barras de volume, uma por treino feito, que deslizam para os lados (começa no mais
    recente). Em cima de cada barra, a variação contra o treino anterior; tocar numa barra
@@ -2627,20 +2389,6 @@ function criarGradeResumo(sessoes, historicas) {
   ]);
 }
 
-function criarMini(valores) {
-  const v = valores.length ? valores : [0];
-  const min = Math.min(...v), max = Math.max(...v), W = 56, H = 22;
-  const px = (i) => (v.length > 1 ? (i / (v.length - 1)) * (W - 6) + 3 : W / 2);
-  const py = (x) => (max === min ? H / 2 : H - 3 - ((x - min) / (max - min)) * (H - 6));
-  const c = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  c.setAttribute('class', 'gr-mini');
-  c.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  c.setAttribute('aria-hidden', 'true');
-  c.innerHTML = (v.length > 1 ? `<polyline points="${v.map((x, i) => `${px(i).toFixed(1)},${py(x).toFixed(1)}`).join(' ')}" fill="none" stroke="${COR_LINHA}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>` : '')
-    + `<circle cx="${px(v.length - 1)}" cy="${py(v[v.length - 1])}" r="3" fill="${COR_LINHA}"/>`;
-  return c;
-}
-
 function vazioGr(texto) {
   const p = document.createElement('p');
   p.className = 'gr-sub';
@@ -2648,43 +2396,438 @@ function vazioGr(texto) {
   return p;
 }
 
-/* Sem exercício escolhido: volume de cada dia (todos os exercícios somados) e a lista dos
-   exercícios do período; tocar num exercício filtra por ele. */
-function renderGraficosGeral(frag, series) {
-  const porData = new Map();
-  series.forEach((s) => {
-    const k = chaveData(s.criado_em);
-    if (!porData.has(k)) porData.set(k, {});
-    const p = porData.get(k);
-    p[s.dia_treino] = (p[s.dia_treino] || 0) + (s.carga_kg == null ? 0 : s.repeticoes * s.carga_kg);
+/* ---------- Busca de exercício (Gráficos) ----------
+   Um campo só: ao tocar, a lista de exercícios aparece no lugar dos gráficos e vai
+   filtrando a cada letra. Escolher um abre os gráficos dele; o × volta para a visão geral. */
+
+let buscaAberta = false;
+
+// Exercícios já registrados, o mais recente primeiro, com os treinos em que aparecem.
+function exerciciosRegistrados() {
+  const m = new Map();
+  cache.forEach((s) => {
+    const e = m.get(s.exercicio) || { nome: s.exercicio, ultimo: '', dias: new Set() };
+    if (s.criado_em > e.ultimo) e.ultimo = s.criado_em;
+    e.dias.add(s.dia_treino);
+    m.set(s.exercicio, e);
   });
-  const dias = [...porData.keys()].sort().map((chave) => {
-    const partes = porData.get(chave);
-    return { chave, partes, total: Object.values(partes).reduce((t, v) => t + v, 0) };
-  }).filter((d) => d.total > 0);
+  return [...m.values()].sort((a, b) => b.ultimo.localeCompare(a.ultimo) || a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+
+/* Cada palavra digitada precisa aparecer no nome (sem acento, sem maiúscula). Quem começa
+   com o termo vem primeiro, depois quem tem uma palavra começando por ele. */
+function filtrarExercicios(termo) {
+  const t = sem(termo.trim()).replace(/\s+/g, ' ');
+  const todos = exerciciosRegistrados();
+  if (!t) return todos.map((e) => ({ ...e, marcas: [] }));
+  const palavras = t.split(' ');
+  return todos.map((e, ordem) => {
+    const n = sem(e.nome.normalize('NFC'));
+    if (!palavras.every((p) => n.includes(p))) return null;
+    const rank = n.startsWith(t) ? 0 : (` ${n}`).includes(` ${palavras[0]}`) ? 1 : 2;
+    const marcas = palavras.map((p) => {
+      const i = (` ${n}`).indexOf(` ${p}`);
+      const ini = i >= 0 ? i : n.indexOf(p);
+      return [ini, ini + p.length];
+    });
+    return { ...e, rank, ordem, marcas };
+  }).filter(Boolean).sort((a, b) => a.rank - b.rank || a.ordem - b.ordem);
+}
+
+// O nome com as partes digitadas em destaque (montado com nós de texto, sem innerHTML).
+function nomeMarcado(nome, marcas) {
+  const frag = document.createDocumentFragment();
+  const txt = nome.normalize('NFC');
+  const juntas = [...marcas].sort((a, b) => a[0] - b[0]).reduce((l, m) => {
+    const u = l[l.length - 1];
+    if (u && m[0] <= u[1]) u[1] = Math.max(u[1], m[1]); else l.push([...m]);
+    return l;
+  }, []);
+  let pos = 0;
+  juntas.forEach(([a, b]) => {
+    if (a > pos) frag.append(txt.slice(pos, a));
+    const mk = document.createElement('mark');
+    mk.textContent = txt.slice(a, b);
+    frag.append(mk);
+    pos = b;
+  });
+  if (pos < txt.length) frag.append(txt.slice(pos));
+  return frag;
+}
+
+function termoDaBusca() {
+  const v = $('#graf-busca-input').value;
+  // Com um exercício escolhido, o nome dele no campo não filtra: mostra todos.
+  return estado.grafEx && v === estado.grafEx ? '' : v;
+}
+
+function renderResultados() {
+  const box = $('#graf-resultados');
+  const termo = termoDaBusca();
+  const lista = filtrarExercicios(termo);
+  box.replaceChildren();
+  if (!lista.length) {
+    const p = document.createElement('div');
+    p.className = 'graf-res-vazio';
+    p.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8.5 8.5l5 5M13.5 8.5l-5 5"/></svg><span></span>';
+    p.lastChild.textContent = cache.length ? `Nenhum exercício com “${termo.trim()}”` : 'Registre suas séries para buscar aqui.';
+    box.appendChild(p);
+    return;
+  }
+  const card = document.createElement('div');
+  card.className = 'graf-res-card';
+  lista.forEach((e) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'graf-res';
+    b.setAttribute('role', 'option');
+    b.setAttribute('aria-selected', String(e.nome === estado.grafEx));
+    b.dataset.nome = e.nome;
+    b.innerHTML = '<span class="graf-res-nome"></span><span class="grafico-letras" aria-hidden="true"></span>'
+      + (e.nome === estado.grafEx
+        ? '<svg class="graf-res-fim is-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>'
+        : '<svg class="graf-res-fim" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>');
+    b.firstChild.appendChild(nomeMarcado(e.nome, e.marcas));
+    [...e.dias].sort().forEach((d) => {
+      const l = document.createElement('b');
+      l.dataset.dia = d;
+      l.textContent = d;
+      b.children[1].appendChild(l);
+    });
+    card.appendChild(b);
+  });
+  box.appendChild(card);
+}
+
+const MOVE_REDUZIDO = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Troca de conteúdo: entra de leve, de baixo para cima (só opacidade com movimento reduzido).
+function animarEntrada(el, dy = 8, ms = 240) {
+  el.getAnimations().forEach((a) => a.cancel());
+  el.animate(MOVE_REDUZIDO()
+    ? [{ opacity: 0 }, { opacity: 1 }]
+    : [{ opacity: 0, transform: `translateY(${dy}px)` }, { opacity: 1, transform: 'none' }],
+  { duration: MOVE_REDUZIDO() ? 160 : ms, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+}
+
+function atualizarCampoBusca() {
+  const input = $('#graf-busca-input');
+  $('#graf-busca-limpar').hidden = !input.value;
+  $('#graf-busca').classList.toggle('is-escolhido', !!estado.grafEx && input.value === estado.grafEx);
+}
+
+function abrirBusca() {
+  if (buscaAberta) return;
+  buscaAberta = true;
+  $('#graf-busca').classList.add('is-aberta');
+  $('#graf-busca-cancelar').tabIndex = 0;
+  $('#graf-busca-input').setAttribute('aria-expanded', 'true');
+  $('#graf-conteudo').hidden = true;
+  const box = $('#graf-resultados');
+  box.hidden = false;
+  renderResultados();
+  $('#graf-scroll').scrollTop = 0;
+  animarEntrada(box, -6, 200);
+}
+
+function fecharBusca() {
+  if (!buscaAberta) return;
+  buscaAberta = false;
+  const input = $('#graf-busca-input');
+  $('#graf-busca').classList.remove('is-aberta');
+  $('#graf-busca-cancelar').tabIndex = -1;
+  input.setAttribute('aria-expanded', 'false');
+  input.value = estado.grafEx || '';
+  atualizarCampoBusca();
+  $('#graf-resultados').hidden = true;
+  $('#graf-resultados').replaceChildren();
+  $('#graf-conteudo').hidden = false;
+}
+
+function escolherExercicio(nome) {
+  vibrar(5);
+  estado.grafEx = nome;
+  const input = $('#graf-busca-input');
+  input.value = nome;
+  input.blur();
+  fecharBusca();
+  renderGraficos();
+  $('#graf-scroll').scrollTop = 0;
+  animarEntrada($('#graf-conteudo'));
+}
+
+function voltarAoGeral() {
+  estado.grafEx = null;
+  $('#graf-busca-input').value = '';
+  atualizarCampoBusca();
+  renderGraficos();
+  $('#graf-scroll').scrollTop = 0;
+  animarEntrada($('#graf-conteudo'));
+}
+
+function ligarBuscaGraficos() {
+  const input = $('#graf-busca-input');
+  const box = $('#graf-resultados');
+
+  input.addEventListener('focus', () => {
+    abrirBusca();
+    // Com um exercício no campo, já fica tudo selecionado: digitar troca o nome.
+    if (estado.grafEx && input.value === estado.grafEx) requestAnimationFrame(() => input.select());
+  });
+  input.addEventListener('input', () => {
+    if (!buscaAberta) abrirBusca();
+    atualizarCampoBusca();
+    renderResultados();
+    $('#graf-scroll').scrollTop = 0;
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const primeiro = box.querySelector('.graf-res');
+      if (primeiro && termoDaBusca().trim()) escolherExercicio(primeiro.dataset.nome);
+      else input.blur();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      input.blur();
+      fecharBusca();
+    }
+  });
+
+  // pointerdown sem foco: tocar no × ou num resultado não fecha o teclado antes da hora.
+  const semRoubarFoco = (el) => el.addEventListener('pointerdown', (e) => { if (buscaAberta) e.preventDefault(); });
+  semRoubarFoco($('#graf-busca-limpar'));
+  $('#graf-busca-limpar').addEventListener('click', () => {
+    vibrar(5);
+    if (buscaAberta) {
+      input.value = '';
+      atualizarCampoBusca();
+      renderResultados();
+      input.focus();
+    } else {
+      voltarAoGeral();
+    }
+  });
+  $('#graf-busca-cancelar').addEventListener('click', () => {
+    vibrar(5);
+    input.blur();
+    fecharBusca();
+  });
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('.graf-res');
+    if (b) escolherExercicio(b.dataset.nome);
+  });
+  // Rolar a lista recolhe o teclado, como no iOS.
+  $('#graf-scroll').addEventListener('touchmove', () => { if (buscaAberta && document.activeElement === input) input.blur(); }, { passive: true });
+}
+
+/* ---------- Mapa do ano: um pontinho por dia, na cor do treino ---------- */
+
+let mapaDaDireita = null;   // distância do scroll até a borda direita, para manter a posição
+
+function diasTreinados() {
+  const m = new Map();
+  cache.forEach((s) => {
+    const k = chaveData(s.criado_em);
+    const d = m.get(k) || { chave: k, series: [], porTreino: {} };
+    d.series.push(s);
+    d.porTreino[s.dia_treino] = (d.porTreino[s.dia_treino] || 0) + 1;
+    m.set(k, d);
+  });
+  m.forEach((d) => {
+    d.treinos = Object.keys(d.porTreino).sort((a, b) => d.porTreino[b] - d.porTreino[a] || a.localeCompare(b));
+    d.dia = d.treinos[0];
+    d.volume = volumeDe(d.series);
+  });
+  return m;
+}
+
+// Semanas seguidas com pelo menos um treino, contando a atual (ou a passada, se esta ainda está vazia).
+function semanasSeguidas(dias) {
+  const semanas = new Set([...dias.keys()].map(semanaDeslDe));
+  let s = semanas.has(0) ? 0 : -1, n = 0;
+  while (semanas.has(s)) { n++; s--; }
+  return n;
+}
+
+function criarMapaAno() {
+  const dias = diasTreinados();
+  const sec = criarSecao('Frequência');
+  sec.classList.add('mapa-card');
+
+  const hoje = new Date(); hoje.setHours(12, 0, 0, 0);
+  const kHoje = chaveData(hoje);
+  const umAno = new Date(hoje); umAno.setFullYear(umAno.getFullYear() - 1);
+  const noAno = [...dias.keys()].filter((k) => k > chaveData(umAno)).length;
+  const seguidas = semanasSeguidas(dias);
+
+  const resumo = document.createElement('div');
+  resumo.className = 'mapa-resumo';
+  resumo.innerHTML = `
+    <p><strong></strong><span>treinos no último ano</span></p>
+    ${seguidas >= 2 ? '<p class="mapa-seq"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22c4 0 7-2.7 7-6.6 0-3.1-2-5.6-3.6-7.1-.4 1.6-1.3 2.8-2.4 3.4.3-3.3-1.2-6.3-3.8-8.7.1 3.3-1.8 5.4-3.3 7.1C4.9 11.3 5 13 5 15.4 5 19.3 8 22 12 22Z"/></svg><strong></strong><span>semanas seguidas</span></p>' : ''}`;
+  resumo.querySelector('strong').textContent = noAno;
+  if (seguidas >= 2) resumo.querySelector('.mapa-seq strong').textContent = seguidas;
+  sec.appendChild(resumo);
+
+  // Colunas = semanas (segunda no alto). Pelo menos um ano, mais se o histórico for maior.
+  const segAtual = new Date(hoje); segAtual.setDate(segAtual.getDate() - (segAtual.getDay() + 6) % 7);
+  const chaves = [...dias.keys()].sort();
+  const nSemanas = Math.min(260, Math.max(53, chaves.length ? 1 - semanaDeslDe(chaves[0]) : 0));
+  const inicio = new Date(segAtual); inicio.setDate(inicio.getDate() - (nSemanas - 1) * 7);
+
+  if (!estado.mapaSel || (!dias.has(estado.mapaSel) && estado.mapaSel > kHoje)) estado.mapaSel = chaves[chaves.length - 1] || kHoje;
+
+  const trilho = document.createElement('div');
+  trilho.className = 'mapa-trilho';
+  const malha = document.createElement('div');
+  malha.className = 'mapa-grade';
+  malha.setAttribute('role', 'grid');
+  malha.setAttribute('aria-label', 'Dias treinados');
+  let mesAnt = -1;
+  for (let w = 0; w < nSemanas; w++) {
+    const col = document.createElement('div');
+    col.className = 'mapa-col';
+    col.setAttribute('role', 'row');
+    const mes = document.createElement('span');
+    mes.className = 'mapa-mes';
+    col.appendChild(mes);
+    // O nome do mês fica na primeira semana que começa nele (na 1ª coluna, só se couber).
+    const seg = new Date(inicio); seg.setDate(seg.getDate() + w * 7);
+    if (seg.getMonth() !== mesAnt) {
+      if (w > 0 || seg.getDate() <= 14) mes.textContent = seg.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '');
+      mesAnt = seg.getMonth();
+    }
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(inicio); d.setDate(d.getDate() + w * 7 + i);
+      const k = chaveData(d);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mapa-dia';
+      b.setAttribute('role', 'gridcell');
+      b.dataset.k = k;
+      const t = dias.get(k);
+      if (t) b.dataset.dia = t.dia;
+      if (k === kHoje) b.classList.add('is-hoje');
+      if (k > kHoje) { b.classList.add('is-futuro'); b.disabled = true; b.tabIndex = -1; }
+      if (k === estado.mapaSel) b.classList.add('is-sel');
+      b.setAttribute('aria-label', `${dataCurta(d)}${t ? `: treino ${t.treinos.join(' e ')}, ${fmtVolume(t.volume)}` : ': sem treino'}`);
+      col.appendChild(b);
+    }
+    malha.appendChild(col);
+  }
+  trilho.appendChild(malha);
+  sec.appendChild(trilho);
+
+  const leg = document.createElement('div');
+  leg.className = 'mapa-leg';
+  leg.setAttribute('aria-hidden', 'true');
+  DIAS.forEach((d) => { leg.insertAdjacentHTML('beforeend', `<span data-dia="${d}"><i></i>${d}</span>`); });
+  sec.appendChild(leg);
+
+  const info = document.createElement('div');
+  info.className = 'mapa-info';
+  sec.appendChild(info);
+
+  const vsAnt = volumeTreinoVsAnterior();
+  const exVsAnt = volumeExVsAnterior();
+  const mostrar = (k) => {
+    const t = dias.get(k);
+    info.replaceChildren();
+    const head = document.createElement('div');
+    head.className = 'mapa-info-head';
+    head.innerHTML = '<span class="hist-badge mapa-badge" aria-hidden="true"></span><div class="mapa-info-tit"><strong></strong><span></span></div>';
+    head.querySelector('strong').textContent = capitalizar(dataCurta(parseChave(k)));
+    if (!t) {
+      head.firstChild.classList.add('is-folga');
+      head.firstChild.innerHTML = '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>';
+      head.querySelector('.mapa-info-tit span').textContent = k === kHoje ? 'Ainda sem treino hoje' : 'Descanso';
+      info.appendChild(head);
+      return;
+    }
+    head.firstChild.dataset.dia = t.dia;
+    head.querySelector('.mapa-info-tit span').textContent = t.treinos.map((d) => NOMES_TREINO[d]).join(' + ');
+    const vol = document.createElement('span');
+    vol.className = 'hist-vol';
+    vol.innerHTML = '<b></b>';
+    vol.firstChild.textContent = t.volume ? fmtVolume(t.volume) : `${t.series.length} séries`;
+    const tag = criarTagVariacao(vsAnt.get(`${t.dia}|${k}`), `do último ${NOMES_TREINO[t.dia]}`);
+    if (tag) vol.appendChild(tag);
+    head.appendChild(vol);
+    info.appendChild(head);
+
+    // Exercícios do dia, na ordem em que foram feitos; tocar abre os gráficos dele.
+    const porEx = new Map();
+    [...t.series].sort((a, b) => (a.criado_em < b.criado_em ? -1 : 1)).forEach((s) => {
+      if (!porEx.has(s.exercicio)) porEx.set(s.exercicio, []);
+      porEx.get(s.exercicio).push(s);
+    });
+    const lista = document.createElement('div');
+    lista.className = 'mapa-exs';
+    porEx.forEach((ls, nome) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mapa-ex';
+      b.innerHTML = '<span class="mapa-ex-nome"></span><b></b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+      b.firstChild.textContent = nome;
+      const v = volumeDe(ls);
+      b.children[1].textContent = v ? fmtVolume(v) : `${ls.reduce((n, s) => n + s.repeticoes, 0)} reps`;
+      const tg = criarTagVariacao(exVsAnt.get(`${nome}|${k}`));
+      if (tg) { tg.classList.add('mapa-ex-tag'); b.children[1].after(tg); }
+      b.addEventListener('click', () => escolherExercicio(nome));
+      lista.appendChild(b);
+    });
+    info.appendChild(lista);
+  };
+  mostrar(estado.mapaSel);
+
+  malha.addEventListener('click', (e) => {
+    const b = e.target.closest('.mapa-dia');
+    if (!b || b.disabled || b.dataset.k === estado.mapaSel) return;
+    vibrar(5);
+    malha.querySelector('.mapa-dia.is-sel')?.classList.remove('is-sel');
+    b.classList.add('is-sel');
+    estado.mapaSel = b.dataset.k;
+    mostrar(b.dataset.k);
+  });
+
+  const bordas = () => {
+    trilho.classList.toggle('tem-antes', trilho.scrollLeft > 4);
+    trilho.classList.toggle('tem-depois', trilho.scrollLeft + trilho.clientWidth < trilho.scrollWidth - 4);
+  };
+  trilho.addEventListener('scroll', () => {
+    mapaDaDireita = trilho.scrollWidth - trilho.clientWidth - trilho.scrollLeft;
+    bordas();
+  }, { passive: true });
+  // Abre em hoje (à direita) ou onde estava antes de redesenhar.
+  requestAnimationFrame(() => {
+    trilho.scrollLeft = trilho.scrollWidth - trilho.clientWidth - (mapaDaDireita || 0);
+    bordas();
+  });
+  return sec;
+}
+
+/* Sem exercício escolhido: o mapa do ano, o volume a cada vez que um treino foi feito e os números totais. */
+function renderGraficosGeral(frag, series) {
+  frag.appendChild(criarMapaAno());
 
   // Volume a cada vez que um tipo de treino foi feito, com a variação contra a vez anterior.
-  const f = estado.grafFiltro;
   const feitos = DIAS.filter((d) => series.some((s) => s.dia_treino === d && s.carga_kg != null));
   if (feitos.length) {
-    if (f.treino !== 'todos') estado.grafTreino = f.treino;
-    else if (!feitos.includes(estado.grafTreino)) {
+    if (!feitos.includes(estado.grafTreino)) {
       const ult = series.filter((s) => s.carga_kg != null).reduce((a, b) => (b.criado_em > a.criado_em ? b : a));
       estado.grafTreino = ult.dia_treino;
     }
     const t = estado.grafTreino;
     const secT = criarSecao('Volume por treino');
     secT.classList.add('vb-card');
-    if (f.treino === 'todos') {
-      const chips = criarChips(DIAS.map((d) => [d, d]), t, (d) => { estado.grafTreino = d; }, 'Tipo de treino');
-      chips.classList.add('vb-treinos');
-      chips.querySelectorAll('button').forEach((b, i) => {
-        b.dataset.dia = DIAS[i];
-        b.disabled = !feitos.includes(DIAS[i]);
-        b.setAttribute('aria-label', `Treino ${DIAS[i]}, ${NOMES_TREINO[DIAS[i]]}`);
-      });
-      secT.appendChild(chips);
-    }
+    const chips = criarChips(DIAS.map((d) => [d, d]), t, (d) => { estado.grafTreino = d; }, 'Tipo de treino');
+    chips.classList.add('vb-treinos');
+    chips.querySelectorAll('button').forEach((b, i) => {
+      b.dataset.dia = DIAS[i];
+      b.disabled = !feitos.includes(DIAS[i]);
+      b.setAttribute('aria-label', `Treino ${DIAS[i]}, ${NOMES_TREINO[DIAS[i]]}`);
+    });
+    secT.appendChild(chips);
     const nome = document.createElement('p');
     nome.className = 'vb-nome';
     nome.dataset.dia = t;
@@ -2695,13 +2838,9 @@ function renderGraficosGeral(frag, series) {
     frag.appendChild(secT);
   }
 
-  const vol = criarSecao('Volume por dia', 'Soma de todos os exercícios (reps × kg)');
-  vol.appendChild(dias.length ? criarBarrasVolume(dias) : vazioGr('Nenhuma série com carga neste filtro.'));
-  frag.appendChild(vol);
-
   const total = resumirSeries(series);
   const treinos = new Set(series.map((s) => `${chaveData(s.criado_em)}|${s.dia_treino}`)).size;
-  const num = criarSecao('Números do período');
+  const num = criarSecao('Desde o começo');
   num.appendChild(criarNumeros([
     ['Treinos', treinos],
     ['Séries', total.series],
@@ -2709,54 +2848,20 @@ function renderGraficosGeral(frag, series) {
     ['Volume total', fmtVolume(total.volume)],
   ]));
   frag.appendChild(num);
-
-  // Exercícios do período: volume da última vez e quanto ela mudou em relação à vez anterior
-  const media = volumeExVsAnterior();
-  const porEx = new Map();
-  series.forEach((s) => { if (!porEx.has(s.exercicio)) porEx.set(s.exercicio, []); porEx.get(s.exercicio).push(s); });
-  const lista = criarSecao('Exercícios', 'Toque em um para ver a evolução dele');
-  [...porEx.entries()]
-    .map(([nome, ls]) => ({ nome, sessoes: sessoesPorData(ls) }))
-    .sort((a, b) => b.sessoes[b.sessoes.length - 1].chave.localeCompare(a.sessoes[a.sessoes.length - 1].chave) || a.nome.localeCompare(b.nome, 'pt-BR'))
-    .forEach(({ nome, sessoes }) => {
-      const ult = sessoes[sessoes.length - 1];
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'gr-ex';
-      b.innerHTML = '<span class="gr-ex-txt"><strong></strong><span></span></span>';
-      b.querySelector('strong').textContent = nome;
-      b.querySelector('.gr-ex-txt span').textContent = `${ult.volume ? fmtVolume(ult.volume) : `${ult.reps} reps`} · ${dataCurtinha(ult.chave)}`;
-      b.appendChild(criarMini(sessoes.map((s) => s.volume || s.reps)));
-      const tag = criarTagVariacao(media.get(`${nome}|${ult.chave}`));
-      if (tag) b.appendChild(tag);
-      b.addEventListener('click', () => { vibrar(5); estado.grafFiltro.ex = nome; aplicarFiltro(); });
-      lista.appendChild(b);
-    });
-  frag.appendChild(lista);
 }
 
 /* Com um exercício escolhido: a evolução do volume dele a cada dia, todos os números,
    outras métricas e cada sessão com as séries. */
 function renderGraficosExercicio(frag, series) {
-  const nome = estado.grafFiltro.ex;
+  const nome = estado.grafEx;
   const sessoes = sessoesPorData(series);
   const historicas = sessoesPorData(cache.filter((s) => s.exercicio === nome));
 
-  const head = document.createElement('div');
-  head.className = 'gr-ex-head';
-  head.innerHTML = '<h2 class="display"></h2><span class="grafico-letras"></span>';
-  head.querySelector('h2').textContent = nome;
-  [...new Set(historicas.flatMap((s) => s.lista.map((x) => x.dia_treino)))].sort().forEach((t) => {
-    const l = document.createElement('b');
-    l.dataset.dia = t;
-    l.textContent = t;
-    head.lastChild.appendChild(l);
-  });
-  frag.appendChild(head);
+  // O nome já está no campo de busca (laranja), então não se repete aqui.
 
   if (!sessoes.length) {
     const sec = criarSecao('Sem registros');
-    sec.appendChild(vazioGr('Este exercício não tem séries no período escolhido.'));
+    sec.appendChild(vazioGr('Este exercício ainda não tem séries.'));
     frag.appendChild(sec);
     return;
   }
@@ -2799,11 +2904,12 @@ function renderGraficosExercicio(frag, series) {
 }
 
 function renderGraficos() {
-  const btn = $('#graf-filtro-btn');
-  $('#graf-filtro-txt').textContent = textoDoFiltro();
-  btn.classList.toggle('is-ativo', filtroAtivo());
-  btn.setAttribute('aria-label', `Filtro: ${textoDoFiltro()}. Toque para mudar.`);
-  $('#graf-filtro-limpar').hidden = !filtroAtivo();
+  // Exercício que sumiu (apagado ou outra conta) sai da busca.
+  if (estado.grafEx && !cache.some((s) => s.exercicio === estado.grafEx)) estado.grafEx = null;
+  const input = $('#graf-busca-input');
+  if (document.activeElement !== input && !buscaAberta) input.value = estado.grafEx || '';
+  atualizarCampoBusca();
+  if (buscaAberta) renderResultados();
 
   const frag = document.createDocumentFragment();
   if (!cache.length) {
@@ -2811,15 +2917,12 @@ function renderGraficos() {
     vazio.className = 'empty';
     vazio.textContent = 'Registre suas séries para ver a evolução aqui.';
     frag.appendChild(vazio);
-  } else if (estado.grafFiltro.ex) {
-    renderGraficosExercicio(frag, seriesDoFiltro());
+  } else if (estado.grafEx) {
+    renderGraficosExercicio(frag, cache.filter((s) => s.exercicio === estado.grafEx));
   } else {
-    const series = seriesDoFiltro();
-    if (series.length) renderGraficosGeral(frag, series);
-    else frag.appendChild(Object.assign(document.createElement('p'), { className: 'empty', textContent: 'Nenhuma série com esse filtro.' }));
+    renderGraficosGeral(frag, cache);
   }
   $('#graf-conteudo').replaceChildren(frag);
-  if (sheetAberto === $('#sheet-filtro')) renderSheetFiltro();
 }
 
 
@@ -3332,6 +3435,7 @@ function mostrar(tela, { animar = true } = {}) {
     v.hidden = v !== entrando && v !== saindo;
   });
 
+  if (tela !== 'graficos' && buscaAberta) { $('#graf-busca-input').blur(); fecharBusca(); }
   estado.tela = tela;
   document.body.dataset.tela = tela;
   entrando.hidden = false;
@@ -3456,7 +3560,7 @@ function iniciar() {
     $('#sheet-salvar').disabled = !normalizarNome($('#novo-nome').value);
   });
   ligarArrasteSheet();
-  ligarFiltroGraficos();
+  ligarBuscaGraficos();
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheetAberto) fecharSheet(); });
   if (window.visualViewport) {
     visualViewport.addEventListener('resize', ajustarSheetAoTeclado);
