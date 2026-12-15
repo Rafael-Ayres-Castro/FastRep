@@ -1,12 +1,14 @@
 /* Service worker básico: guarda o app no aparelho para abrir offline.
    Ao alterar qualquer arquivo do app, aumente a VERSAO para forçar atualização. */
-const VERSAO = 'fastrep-v42';
+const VERSAO = 'fastrep-v43';
 
 const ARQUIVOS = [
   './',
   './index.html',
   './style.css',
+  './progressao.js',
   './app.js',
+  './plano.js',
   './manifest.json',
   './vendor/supabase.min.js',
   './icons/icon.svg',

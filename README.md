@@ -49,3 +49,25 @@ Cada conta só vê os próprios treinos: as duas tabelas têm a coluna `user_id`
 No aparelho, os dados guardados são de uma conta só: entrar com outra conta, ou sair, limpa o que estava guardado.
 
 Ao alterar arquivos, aumente `VERSAO` em `sw.js` para o app atualizar no celular.
+
+## Plano de desenvolvimento e progressão de carga
+
+A aba **Plano** organiza um ciclo de treino (o primeiro, "Lean Bulk — 16 semanas", é criado na primeira vez que o app abre): datas, treinos ABCD, dias da semana, 26 exercícios com carga inicial, meta, faixa de repetições, incremento e descanso. Tudo é editável.
+
+- **Motor de progressão** (`progressao.js`): regras fixas, sem IA. Todas as séries no máximo da faixa → sobe a carga e volta ao mínimo; senão mantém a carga e soma até 2 repetições; queda forte → reduz; dor, execução ruim, cargas misturadas ou série incompleta → revisão. A recomendação nunca altera o que foi registrado, e o usuário pode aceitar ou ajustar.
+- **Tela do exercício**: com plano, mostra a carga de hoje, a meta, a tabela Série · Última · Meta · Hoje, o aquecimento (que não conta para a progressão) e, ao terminar, a comparação com o treino anterior e a recomendação do próximo. Tocar numa série feita abre a correção; corrigir recalcula só a recomendação daquele dia.
+- **Descanso**: segure o centro do anel para pausar ou continuar.
+- **Relatório**: tabela final, evolução semanal, exportação em CSV e impressão/PDF.
+- **Modo escuro**: segue o aparelho.
+
+### Banco de dados
+
+Rode **`supabase/progressao.sql`** no SQL Editor do Supabase (pode rodar de novo sem problema). Ele cria as tabelas `planos`, `plano_treinos`, `plano_exercicios`, `sessoes`, `exercicio_sessoes`, `recomendacoes` e `revisoes_meta` (com RLS: cada um só vê o que é seu) e acrescenta colunas opcionais em `series` (`sessao_id`, `plano_exercicio_id`, `tipo`, `carga_alvo`, `reps_alvo`, `rir`, `qualidade`, `nota`). Nenhum dado existente é apagado ou alterado.
+
+Antes de rodar o SQL o app funciona igual: o plano fica no aparelho e sobe sozinho na primeira sincronização depois da migração.
+
+### Testes
+
+```bash
+node --test tests/*.test.js
+```

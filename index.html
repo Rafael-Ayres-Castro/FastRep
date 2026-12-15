@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>FastRep</title>
   <meta name="description" content="Registro rápido de séries na academia">
-  <meta name="theme-color" content="#F6F5F3">
-  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#F6F5F3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0F1012" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
 
   <!-- PWA / iOS -->
   <link rel="manifest" href="manifest.json">
@@ -55,6 +56,8 @@
 
     <section class="grafico" id="semana-grafico"></section>
 
+    <button type="button" class="inicio-plano" id="inicio-plano" hidden></button>
+
     <div class="hero">
       <h1 class="display">Qual treino é hoje?</h1>
       <p class="ultimo-info" id="ultimo-info"></p>
@@ -83,6 +86,7 @@
       <div class="title-stack">
         <strong id="treino-data"></strong>
         <span class="muted" id="treino-resumo"></span>
+        <span class="treino-plano" id="treino-plano" hidden></span>
       </div>
     </div>
 
@@ -145,6 +149,9 @@
       </p>
     </div>
 
+    <!-- Plano: meta de hoje série a série (Última · Meta · Hoje) -->
+    <section class="pp" id="plano-painel" hidden></section>
+
     <section class="feitas">
       <div class="section-head">
         <span class="eyebrow">Feitas hoje</span>
@@ -173,7 +180,10 @@
 
     <div class="spacer"></div>
 
-    <section class="roletas">
+    <!-- Plano: exercício concluído, comparação e recomendação do próximo treino -->
+    <section class="pc" id="plano-conclusao" aria-live="polite" hidden></section>
+
+    <section class="roletas roletas-registro">
       <div class="roleta-campo">
         <span class="eyebrow">Repetições</span>
         <div id="roleta-reps"></div>
@@ -192,6 +202,18 @@
     <div class="sr-only" id="anuncio" role="status" aria-live="polite"></div>
   </main>
 
+  <!-- ============ TELA: PLANO DE DESENVOLVIMENTO ============ -->
+  <main id="view-plano" class="view view-historico" data-view="plano" hidden>
+    <header class="topbar">
+      <span aria-hidden="true"></span>
+      <h1 class="topbar-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg><span>Plano</span></h1>
+      <div class="sync" role="status" aria-live="polite"></div>
+    </header>
+    <div class="hist-scroll" id="plano-scroll">
+      <div id="plano-conteudo"></div>
+    </div>
+  </main>
+
   <!-- ============ TELA 4: LINHA DO TEMPO ============ -->
   <main id="view-historico" class="view view-historico" data-view="historico" hidden>
     <header class="topbar">
@@ -201,6 +223,9 @@
     </header>
 
     <div class="filter-bar">
+      <button type="button" class="filtro-limpar" id="filtro-limpar" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg><span>Limpar</span>
+      </button>
       <label class="select-wrap filtro-treino">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
         <select id="filtro-dia" aria-label="Filtrar por treino">
@@ -210,6 +235,16 @@
           <option value="C">Treino C · Leg</option>
           <option value="D">Treino D · Ombro</option>
         </select>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </label>
+      <label class="select-wrap filtro-treino">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+        <select id="filtro-periodo" aria-label="Filtrar por período ou plano"></select>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </label>
+      <label class="select-wrap filtro-treino">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7v10M3 9.5v5M18 7v10M21 9.5v5M6 12h12"/></svg>
+        <select id="filtro-ex" aria-label="Filtrar por grupo muscular ou exercício"></select>
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </label>
     </div>
@@ -276,6 +311,10 @@
     <button type="button" class="tab" data-aba="inicio">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>
       <span>Início</span>
+    </button>
+    <button type="button" class="tab" data-aba="plano">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg>
+      <span>Plano</span>
     </button>
     <button type="button" class="tab" data-aba="historico">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="12" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v3M6 14v3M11 5h9M11 12h6M11 19h8"/></svg>
@@ -466,6 +505,7 @@
       </dl>
       <p class="resumo-vs" id="resumo-vs" hidden></p>
       <section class="resumo-recordes" id="resumo-recordes" hidden></section>
+      <section class="resumo-plano" id="resumo-plano" aria-label="Plano e próximo treino" hidden></section>
       <section class="resumo-exs" id="resumo-exs" aria-label="Exercícios do treino"></section>
     </article>
     <button type="button" class="btn-pri resumo-compartilhar" id="resumo-compartilhar">
@@ -542,7 +582,61 @@
   <input type="checkbox" switch id="haptic-switch" class="sr-only" aria-hidden="true" tabindex="-1">
   <label for="haptic-switch" id="haptic-label" class="sr-only" aria-hidden="true"></label>
 
+  <!-- ============ SHEET: CORRIGIR UMA SÉRIE ============ -->
+  <div class="sheet sheet-pagina" id="sheet-serie" role="dialog" aria-modal="true" aria-labelledby="serie-titulo" hidden>
+    <div class="sheet-grab" id="serie-grab">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-nav">
+        <button type="button" class="nav-txt" id="serie-cancelar">Cancelar</button>
+        <h2 class="sheet-nav-titulo" id="serie-titulo">Série</h2>
+        <button type="button" class="nav-txt is-pri" id="serie-salvar">Salvar</button>
+      </div>
+    </div>
+    <div class="sheet-corpo" id="serie-corpo"></div>
+  </div>
+
+  <!-- ============ SHEET: EXERCÍCIO DO PLANO (evolução + configuração) ============ -->
+  <div class="sheet sheet-pagina" id="sheet-plano-ex" role="dialog" aria-modal="true" aria-labelledby="pex-titulo" hidden>
+    <div class="sheet-grab" id="pex-grab">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-nav">
+        <button type="button" class="nav-txt" id="pex-fechar">Fechar</button>
+        <h2 class="sheet-nav-titulo" id="pex-titulo">Exercício</h2>
+        <span aria-hidden="true"></span>
+      </div>
+    </div>
+    <div class="sheet-corpo" id="pex-corpo"></div>
+  </div>
+
+  <!-- ============ SHEET: CRIAR / EDITAR PLANO ============ -->
+  <div class="sheet sheet-pagina" id="sheet-plano-ed" role="dialog" aria-modal="true" aria-labelledby="ped-titulo" hidden>
+    <div class="sheet-grab" id="ped-grab">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-nav">
+        <button type="button" class="nav-txt" id="ped-cancelar">Cancelar</button>
+        <h2 class="sheet-nav-titulo" id="ped-titulo">Plano</h2>
+        <button type="button" class="nav-txt is-pri" id="ped-salvar">Salvar</button>
+      </div>
+    </div>
+    <div class="sheet-corpo" id="ped-corpo"></div>
+  </div>
+
+  <!-- ============ SHEET: RELATÓRIO DO PLANO ============ -->
+  <div class="sheet sheet-pagina sheet-relatorio" id="sheet-relatorio" role="dialog" aria-modal="true" aria-labelledby="rel-titulo" hidden>
+    <div class="sheet-grab" id="rel-grab">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-nav">
+        <button type="button" class="nav-txt" id="rel-fechar">Fechar</button>
+        <h2 class="sheet-nav-titulo" id="rel-titulo">Relatório</h2>
+        <span aria-hidden="true"></span>
+      </div>
+    </div>
+    <div class="sheet-corpo" id="rel-corpo"></div>
+  </div>
+
   <script src="vendor/supabase.min.js"></script>
+  <script src="progressao.js"></script>
   <script src="app.js"></script>
+  <script src="plano.js"></script>
 </body>
 </html>

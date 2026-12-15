@@ -47,6 +47,8 @@ const CHAVES = {
   dadosDe:    'serie.dados.',              // + id: os dados locais de uma conta enquanto outra está em uso
   extras:     'serie.extras',              // { 'supino reto': { descanso: 90, nota: '', foto: 'data:image/jpeg…' } }
   descanso:   'serie.descanso',            // { inicio, fim, exercicio, dia } do descanso em andamento (ms)
+  progressao: 'serie.progressao',          // planos, sessões e recomendações (ver plano.js)
+  alternativas: 'serie.alternativas',      // { 'Leg press': id } alternativa escolhida por último
 };
 
 const store = {
@@ -84,8 +86,7 @@ async function buscarSeries() {
 
 /** Persiste UMA série no Supabase (upsert: reenvio é seguro). */
 async function salvarSerie(serie) {
-  const { error } = await sb.from('series').upsert(serie, { onConflict: 'id' });
-  if (error) throw error;
+  await enviarSerie(serie);   // plano.js: manda as colunas do plano só se o banco já as tiver
 }
 
 /** Remove uma série (usado pelo "Desfazer"). */
@@ -225,10 +226,22 @@ async function processarFila() {
   try {
     while (fila.length) {
       const op = fila[0];
-      if (op.op === 'insert') await salvarSerie(op.serie);
-      else if (op.op === 'delete') await removerSerie(op.id);
-      else if (op.op === 'rename') await renomearExercicioNoServidor(op.de, op.para);
-      else if (op.op === 'exercicio') await salvarExercicio(op.linha);
+      try {
+        if (op.op === 'insert') await salvarSerie(op.serie);
+        else if (op.op === 'delete') await removerSerie(op.id);
+        else if (op.op === 'rename') await renomearExercicioNoServidor(op.de, op.para);
+        else if (op.op === 'exercicio') await salvarExercicio(op.linha);
+        else if (op.op === 'linha') await salvarLinha(op.tabela, op.linha);
+      } catch (e) {
+        // Depende de uma linha que ainda não chegou ao banco: vai para o fim da fila algumas vezes.
+        if (e && e.code === '23503' && fila.length > 1 && (op.tentativas || 0) < 5) {
+          op.tentativas = (op.tentativas || 0) + 1;
+          fila.push(fila.shift());
+          gravarFila();
+          continue;
+        }
+        throw e;
+      }
       if (geracao !== geracaoConta) break;   // trocou de conta: esta fila já é a da outra
       fila.shift();
       gravarFila();
@@ -259,9 +272,11 @@ async function baixarDoServidor() {
   const geracao = geracaoConta;
   let doServidor;
   let exercicios;
+  let doPlano;
   try {
     doServidor = await buscarSeries();
     exercicios = await buscarExercicios();
+    doPlano = await buscarProgressao();
   } catch (e) {
     console.warn('Não foi possível baixar as séries', e);
     return;
@@ -269,8 +284,11 @@ async function baixarDoServidor() {
   if (fila.length || revisao !== revisaoFila || geracao !== geracaoConta) return;
 
   const antes = new Set(cache.map((s) => s.exercicio));
-  cache = doServidor.map((s) => ({ ...s, criado_em: new Date(s.criado_em).toISOString() }));
+  mesclarProgressao(doPlano);
+  const juntas = mesclarSeriesDoServidor(doServidor, cache, !!doPlano);
+  cache = juntas.series;
   gravarCache();
+  juntas.reenviar.forEach((s) => enfileirarUpsert(s));
 
   if (exercicios) {
     aplicarExercicios(exercicios);
@@ -282,6 +300,7 @@ async function baixarDoServidor() {
     });
     incluirExerciciosDoCache();
   }
+  semearPlanoSeNecessario();
   atualizarTelaComDados();
   if (fila.length) processarFila();
 }
@@ -373,6 +392,7 @@ function atualizarTelaComDados() {
   if (estado.tela === 'historico') renderHistorico();
   if (estado.tela === 'graficos') renderGraficos();
   if (estado.tela === 'exercicios') renderCatalogo();
+  if (estado.tela === 'plano') renderPlano();
   atualizarAoVivo();
 }
 
@@ -764,6 +784,7 @@ function renderInicio() {
   }
 
   renderGraficoSemana();
+  renderInicioPlano();
 }
 
 /* Volume (reps × kg) por dia, de segunda a domingo. A semana vira sozinha na segunda-feira.
@@ -1065,7 +1086,16 @@ function renderTreino() {
 
   const lista = $('#ex-list');
   lista.innerHTML = '';
-  const nomes = exerciciosPorDia[dia] || [];
+  // Com um plano, os exercícios dele vêm primeiro, com a meta de hoje; os outros do dia, depois.
+  const doPlano = renderTreinoPlano(lista, dia);
+  const nomesTodos = exerciciosPorDia[dia] || [];
+  const nomes = nomesTodos.filter((n) => !doPlano.has(n.toLowerCase()));
+  if (doPlano.size && nomes.length) {
+    const div = document.createElement('li');
+    div.className = 'ex-divisor';
+    div.textContent = 'Fora do plano';
+    lista.appendChild(div);
+  }
 
   nomes.forEach((nome) => {
     const r = resumoExercicio(nome);
@@ -1097,8 +1127,8 @@ function renderTreino() {
     lista.appendChild(li);
   });
 
-  $('#ex-empty').hidden = nomes.length > 0;
-  $('#ex-hint').hidden = nomes.length === 0;
+  $('#ex-empty').hidden = nomes.length + doPlano.size > 0;
+  $('#ex-hint').hidden = nomes.length + doPlano.size === 0;
   renderBotaoTreino();
 }
 
@@ -1472,13 +1502,22 @@ function ajustarSheetAoTeclado() {
 let travaRegistro = false;
 let timerFeedback = null;
 
-function abrirExercicio(nome) {
+function abrirExercicioSemNavegar(nome) {
   estado.exercicio = nome;
+  estado.aquecimento = false;
+  estado.extraAberto = null;
   const ultima = ultimaSerieDe(nome);
   const padrao = padraoDe(nome);
   estado.reps = padrao.reps ?? (ultima ? ultima.repeticoes : REPS_PADRAO);
   estado.carga = padrao.carga ?? (ultima ? ultima.carga_kg : null);
+  // No plano, as roletas começam na meta da próxima série e na carga recomendada.
+  const doPlano = valoresIniciaisPlano(nome, estado.dia);
+  if (doPlano) { estado.reps = doPlano.reps; estado.carga = doPlano.carga; }
   estado.semCarga = estado.carga == null;
+}
+
+function abrirExercicio(nome) {
+  abrirExercicioSemNavegar(nome);
   vibrar(8);
   irPara('exercicio');
 }
@@ -1495,8 +1534,10 @@ function posicionarRoletas() {
 function renderControles() {
   const cta = $('#btn-registrar');
   if (!cta.classList.contains('is-done')) {
-    $('#cta-main').textContent = 'Registrar série';
-    $('#cta-sub').textContent = '· ' + fmtSerie(estado.reps, cargaAtual());
+    const doPlano = textoCta();
+    $('#cta-main').textContent = doPlano ? doPlano.main : 'Registrar série';
+    $('#cta-sub').textContent = doPlano ? doPlano.sub : '· ' + fmtSerie(estado.reps, cargaAtual());
+    cta.classList.toggle('is-aq', !!(doPlano && estado.aquecimento));
   }
 }
 
@@ -1555,6 +1596,7 @@ function renderExercicio({ animarNova = false } = {}) {
   $('#feitas-vazio').textContent = 'Nenhuma série ainda. Gire as roletas e registre.';
   $('#btn-desfazer').hidden = feitas.length === 0;
   renderUltimaVez(feitas);
+  renderPainelPlano();
   renderControles();
 }
 
@@ -1654,17 +1696,25 @@ function registrarSerie() {
     numero_serie: feitas.length + 1,
     repeticoes: estado.reps,
     carga_kg: cargaAtual(),
+    // Sessão, exercício do plano, tipo e a meta desta série (plano.js)
+    ...camposDoPlanoNaSerie(treinoAtivo(), estado.exercicio, estado.dia, !!estado.aquecimento),
   };
 
   cache.push(serie);
   gravarCache();
   enfileirarInsert(serie);
+  aposRegistrarSerie(serie);   // com as séries de trabalho completas, sai a recomendação
 
   vibrar(18);
   liberarSom();
   comecarDescanso(estado.exercicio, estado.dia);
   feedbackRegistro(serie);
+  // No plano: aquecimento desliga sozinho e a roleta de reps vai para a meta da próxima série.
+  const proxima = serie.plano_exercicio_id ? valoresIniciaisPlano(estado.exercicio, estado.dia) : null;
+  estado.aquecimento = false;
+  if (proxima) { estado.reps = proxima.reps; }
   renderExercicio({ animarNova: true });
+  if (proxima) roletaReps.definir(estado.reps);
   atualizarAoVivo();
   processarFila();
 }
@@ -1709,6 +1759,7 @@ function desfazerUltima() {
     cache = cache.filter((s) => s.id !== ultima.id);
     gravarCache();
     enfileirarDelete(ultima.id);
+    desfeitaNoPlano(ultima);
     // volta os controles para os valores da série desfeita (fácil corrigir e registrar de novo)
     estado.reps = ultima.repeticoes;
     estado.carga = ultima.carga_kg ?? estado.carga;
@@ -1761,7 +1812,11 @@ let timerAoVivo = null;
 function treinoAtivo() {
   const a = store.ler(CHAVES.ativo, null);
   if (!a) return null;
-  if (Date.now() - Date.parse(a.inicio) > LIMITE_TREINO) { store.gravar(CHAVES.ativo, null); return null; }
+  if (Date.now() - Date.parse(a.inicio) > LIMITE_TREINO) {
+    store.gravar(CHAVES.ativo, null);
+    encerrarSessaoEsquecida(a);   // a sessão fecha no horário da última série
+    return null;
+  }
   return a;
 }
 
@@ -1775,7 +1830,9 @@ function fmtCrono(ms) {
 }
 
 function comecarTreino(dia) {
-  store.gravar(CHAVES.ativo, { dia, inicio: new Date().toISOString() });
+  const inicio = new Date().toISOString();
+  const sessao = criarSessaoTreino(dia, inicio);
+  store.gravar(CHAVES.ativo, { dia, inicio, sessao_id: sessao.id });
   vibrar(18);
   atualizarAoVivo({ entrar: true });
   if (estado.tela === 'treino') renderBotaoTreino();
@@ -1788,8 +1845,11 @@ function finalizarTreino() {
   if (!a) return;
   const series = seriesDoAtivo(a);
   const tempo = Date.now() - Date.parse(a.inicio);
+  sessaoDoAtivo(a);
+  encerrarSessao(a, Date.now());   // exercícios pela metade também ganham recomendação
   const resumo = series.length ? montarResumo(a, series, Date.now()) : null;
   store.gravar(CHAVES.ativo, null);
+  processarFila();
   pararDescanso();
   vibrar(25);
   atualizarAoVivo();
@@ -1935,7 +1995,7 @@ async function manterTelaAcesa(sim) {
 }
 
 function comecarDescanso(nome, dia) {
-  const seg = descansoDe(nome);
+  const seg = descansoDoPlano(nome, dia) ?? descansoDe(nome);
   if (!seg) { pararDescanso(); return; }
   const agora = Date.now();
   store.gravar(CHAVES.descanso, { inicio: agora, fim: agora + seg * 1000, exercicio: nome, dia });
@@ -1946,11 +2006,29 @@ function ajustarDescanso(seg) {
   const d = descansoAtivo();
   if (!d) return;
   vibrar(5);
-  const agora = Date.now();
+  const agora = d.pausa || Date.now();
   d.fim = Math.max(agora + 1000, d.fim + seg * 1000);
   // Mais tempo do que o total de antes: a volta inteira passa a valer o novo total.
   if (d.fim - d.inicio < d.fim - agora) d.inicio = agora;
   store.gravar(CHAVES.descanso, d);
+  renderDescanso({ animarArco: true });
+}
+
+/* Segurar o centro do descanso pausa; segurar de novo continua de onde parou. */
+function alternarPausaDescanso() {
+  const d = descansoAtivo();
+  if (!d) return;
+  const agora = Date.now();
+  if (d.pausa) {
+    d.fim += agora - d.pausa;
+    d.inicio += agora - d.pausa;
+    d.pausa = null;
+  } else {
+    d.pausa = agora;
+  }
+  store.gravar(CHAVES.descanso, d);
+  vibrar(12);
+  segundoMostrado = null;
   renderDescanso({ animarArco: true });
 }
 
@@ -1990,25 +2068,28 @@ function renderDescanso({ animarArco = false } = {}) {
 function animarArcoDescanso(d) {
   const arco = $('#desc-arco');
   arco.getAnimations().forEach((a) => a.cancel());
-  const agora = Date.now();
+  const agora = d.pausa || Date.now();
   const total = Math.max(1, d.fim - d.inicio);
   const resta = Math.max(0, d.fim - agora);
   const de = 100 - (resta / total) * 100;
+  if (d.pausa) { arco.animate([{ strokeDashoffset: -de }, { strokeDashoffset: -de }], { duration: 1, fill: 'forwards' }); return; }
   arco.animate([{ strokeDashoffset: -de }, { strokeDashoffset: -100 }], { duration: resta, easing: 'linear', fill: 'forwards' });
 }
 
 function tickDescanso() {
   const d = descansoAtivo();
   if (!d) { renderDescanso(); return; }
-  const resta = d.fim - Date.now();
-  if (resta <= 0) { terminarDescanso(d, -resta); return; }
-  const seg = Math.ceil(resta / 1000);
+  const resta = d.fim - (d.pausa || Date.now());
+  if (resta <= 0 && !d.pausa) { terminarDescanso(d, -resta); return; }
+  const seg = Math.max(1, Math.ceil(resta / 1000));
+  $('#ex-head').classList.toggle('is-pausado', !!d.pausa);
+  $('#desc-pular').textContent = d.pausa ? 'Pausado' : 'Pular';
   if (seg === segundoMostrado) return;
   segundoMostrado = seg;
   const txt = fmtDescanso(seg);
   $('#desc-tempo').textContent = txt;
   $('#ao-vivo-desc-tempo').textContent = txt;
-  $('#desc-centro').setAttribute('aria-label', `Descanso: faltam ${seg} segundos. Toque para pular`);
+  $('#desc-centro').setAttribute('aria-label', `Descanso: faltam ${seg} segundos${d.pausa ? ', pausado' : ''}. Toque para pular, segure para ${d.pausa ? 'continuar' : 'pausar'}`);
 }
 
 function terminarDescanso(d, atrasoMs) {
@@ -2060,7 +2141,12 @@ function esconderAvisoDescanso() {
 function ligarDescanso() {
   $('#desc-menos').addEventListener('click', () => ajustarDescanso(-15));
   $('#desc-mais').addEventListener('click', () => ajustarDescanso(15));
-  $('#desc-centro').addEventListener('click', () => { vibrar(8); pararDescanso(); });
+  ligarLongPress($('#desc-centro'), alternarPausaDescanso);
+  $('#desc-centro').addEventListener('click', () => {
+    if ($('#desc-centro').dataset.longpress) { delete $('#desc-centro').dataset.longpress; return; }
+    vibrar(8);
+    pararDescanso();
+  });
   $('#aviso-desc').addEventListener('click', () => {
     const aviso = $('#aviso-desc');
     esconderAvisoDescanso();
@@ -2154,6 +2240,7 @@ function montarResumo(a, series, fimMs) {
     pct: volumeTreinoVsAnterior().get(`${a.dia}|${chave}`),
     exercicios,
     recordes: exercicios.filter((e) => e.recorde),
+    plano: a.sessao_id ? resumoDoPlano(a.sessao_id) : null,
   };
 }
 
@@ -2170,8 +2257,9 @@ function textoPct(pct) {
   return { n, txt: n > 0 ? `▲ ${n}%` : n < 0 ? `▼ ${-n}%` : '= igual', tipo: n > 0 ? 'is-up' : n < 0 ? 'is-down' : '' };
 }
 
-function abrirResumo(r) {
+function abrirResumo(r, { titulo = 'Treino finalizado' } = {}) {
   resumoAtual = r;
+  $('#resumo-title').textContent = titulo;
   const card = $('#resumo-card');
   card.dataset.dia = r.dia;
   $('#resumo-treino').textContent = NOMES_TREINO[r.dia];
@@ -2222,6 +2310,7 @@ function abrirResumo(r) {
     exs.appendChild(l);
   });
 
+  renderResumoPlano(r);
   $('#resumo-compartilhar').disabled = false;
   mostrarSheet($('#sheet-resumo'));
   $('#sheet-resumo').scrollTop = 0;
@@ -2513,6 +2602,7 @@ function preencherTreinoHistorico(corpo, porEx, k) {
     });
     corpo.appendChild(ex);
   });
+  complementarTreinoHistorico(corpo, porEx, k);
 }
 
 const DIA_MS = 86400000;
@@ -2542,8 +2632,10 @@ function renderHistorico() {
       .forEach((dia) => estado.histAbertos.add(`${foco}|${dia}`));
   }
 
+  montarFiltrosHistorico();
+  const extra = filtroExtraHistorico();
   const filtradas = cache
-    .filter((s) => estado.filtroDia === 'todos' || s.dia_treino === estado.filtroDia)
+    .filter((s) => (estado.filtroDia === 'todos' || s.dia_treino === estado.filtroDia) && extra(s))
     .slice()
     .sort((a, b) => b.criado_em.localeCompare(a.criado_em));
 
@@ -2682,7 +2774,7 @@ function renderHistorico() {
   if (!filtradas.length) {
     vazio.textContent = !cache.length
       ? 'Nenhuma série registrada ainda. Bora treinar!'
-      : 'Nenhum treino deste tipo ainda.';
+      : 'Nenhum treino com estes filtros.';
   }
 }
 
@@ -2804,8 +2896,10 @@ function removerDiaInteiro() {
   const n = ids.size;
   if (!confirm(`Remover o ${NOMES_TREINO[dia]} de ${dataCurta(parseChave(k))}?\n${n} ${n === 1 ? 'série vai sair' : 'séries vão sair'} da linha do tempo.`)) return;
   ids.forEach((id) => enfileirarDelete(id));
+  const sessoesAfetadas = cache.filter((s) => ids.has(s.id)).map((s) => s.sessao_id);
   cache = cache.filter((s) => !ids.has(s.id));
   gravarCache();
+  recalcularSessoes(sessoesAfetadas);
   estado.histAbertos.delete(`${k}|${dia}`);
   vibrar(20);
   rascunhoDia = null;
@@ -2820,6 +2914,7 @@ function removerDiaInteiro() {
 function salvarEdicaoDia() {
   if (!rascunhoDia || !rascunhoDia.mudou) { fecharSheet(); return; }
   const original = new Map(cache.map((s) => [s.id, s]));
+  const sessoesAfetadas = rascunhoDia.series.map((s) => s.sessao_id);
   rascunhoDia.removidos.forEach((id) => enfileirarDelete(id));
   cache = cache.filter((s) => !rascunhoDia.removidos.has(s.id));
 
@@ -2839,6 +2934,7 @@ function salvarEdicaoDia() {
     });
   });
   gravarCache();
+  recalcularSessoes(sessoesAfetadas);   // só a recomendação daquele dia; as seguintes não mudam
   vibrar(15);
   rascunhoDia = null;
   fecharSheet();
@@ -2867,8 +2963,13 @@ function ligarHistorico() {
    recorde, maior carga, evolução e volume contra a sessão anterior.
    ===================================================================== */
 
-const COR_LINHA = '#5B63EE', COR_DESTAQUE = '#F26B1D', COR_GRADE = 'rgba(17,18,20,0.08)',
-  COR_TEXTO = 'rgba(22,24,29,0.52)', COR_FUNDO = '#FFFFFF', COR_GUIA = 'rgba(17,18,20,0.22)';
+// Cores dos gráficos em SVG: seguem o tema do aparelho (claro ou escuro) ao abrir o app.
+const TEMA_ESCURO = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches;
+const COR_LINHA = '#5B63EE', COR_DESTAQUE = '#F26B1D',
+  COR_GRADE = TEMA_ESCURO ? 'rgba(255,255,255,0.09)' : 'rgba(17,18,20,0.08)',
+  COR_TEXTO = TEMA_ESCURO ? 'rgba(244,243,241,0.62)' : 'rgba(22,24,29,0.52)',
+  COR_FUNDO = TEMA_ESCURO ? '#1B1C1F' : '#FFFFFF',
+  COR_GUIA = TEMA_ESCURO ? 'rgba(255,255,255,0.28)' : 'rgba(17,18,20,0.22)';
 
 const METRICAS = {
   rm: { rotulo: '1RM', titulo: '1RM estimado', fmt: (v) => `${fmtKg(v)} kg` },
@@ -3909,7 +4010,7 @@ async function enviarLogin(e) {
 }
 
 /* Tudo que este aparelho guardou de uma conta sai antes de outra conta entrar. */
-const CHAVES_DA_CONTA = ['cache', 'fila', 'exercicios', 'padroes', 'migrados', 'removidos', 'ativo', 'extras', 'descanso'];
+const CHAVES_DA_CONTA = ['cache', 'fila', 'exercicios', 'padroes', 'migrados', 'removidos', 'ativo', 'extras', 'descanso', 'progressao', 'alternativas'];
 
 function limparDadosLocais() {
   CHAVES_DA_CONTA.forEach((k) => {
@@ -3918,6 +4019,7 @@ function limparDadosLocais() {
   cache = [];
   fila = [];
   exerciciosPorDia = { A: [], B: [], C: [], D: [] };
+  esquecerProgressaoCarregada();
 }
 
 /* Ao trocar de conta, os dados da que sai ficam guardados à parte (inclusive o que ainda
@@ -3940,6 +4042,7 @@ function restaurarDadosDaConta(id) {
   cache = store.ler(CHAVES.cache, []);
   fila = store.ler(CHAVES.fila, []);
   exerciciosPorDia = Object.assign({ A: [], B: [], C: [], D: [] }, store.ler(CHAVES.exercicios, {}));
+  esquecerProgressaoCarregada();
   return true;
 }
 
@@ -4288,8 +4391,8 @@ function ligarLogin() {
    5. NAVEGAÇÃO, EVENTOS GLOBAIS E SERVICE WORKER
    ===================================================================== */
 
-const PROFUNDIDADE = { inicio: 0, historico: 1, graficos: 1, exercicios: 1, treino: 1, exercicio: 2 };
-const ABAS = new Set(['inicio', 'historico', 'graficos', 'exercicios']);
+const PROFUNDIDADE = { inicio: 0, plano: 1, historico: 1, graficos: 1, exercicios: 1, treino: 1, exercicio: 2 };
+const ABAS = new Set(['inicio', 'plano', 'historico', 'graficos', 'exercicios']);
 const rolagens = {};   // posição de cada tela, para voltar ao mesmo ponto da lista
 
 function listaRolavel(view) { return view.querySelector('.scroll-list, .hist-scroll'); }
@@ -4328,6 +4431,7 @@ function mostrar(tela, { animar = true } = {}) {
   if (tela === 'historico') renderHistorico();
   if (tela === 'graficos') renderGraficos();
   if (tela === 'exercicios') renderCatalogo();
+  if (tela === 'plano') renderPlano();
   atualizarSync();
   atualizarAoVivo();
   renderDescanso();
@@ -4456,6 +4560,7 @@ function iniciar() {
   ligarDescanso();
   ligarResumo();
   ligarCatalogo();
+  ligarPlano();
   $('#ex-foto').addEventListener('click', () => { vibrar(5); abrirFotoZoom($('#ex-foto'), extrasDe(estado.exercicio).foto); });
   $('#foto-zoom').addEventListener('click', fecharFotoZoom);
 
@@ -4501,4 +4606,5 @@ function iniciar() {
   }
 }
 
-iniciar();
+// O plano.js carrega depois deste arquivo: o app começa quando os dois já estão prontos.
+document.addEventListener('DOMContentLoaded', iniciar);
