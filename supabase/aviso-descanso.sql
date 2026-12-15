@@ -1,11 +1,9 @@
--- FastRep: aviso de fim do descanso (Web Push) e atalho "Registrar série" do iPhone.
+-- FastRep: aviso de fim do descanso (Web Push).
 -- Pode rodar de novo sem problema. Não mexe em nenhuma tabela existente.
 --
 -- Como funciona
 --   push_inscricoes  aparelhos que aceitaram notificações (um por navegador/app instalado)
 --   push_agendados   "avisar às 18:03:00": o app grava ao começar o descanso e apaga ao pular
---   treino_contexto  treino em andamento (exercícios, metas e o exercício atual), para o atalho
---   atalho_tokens    código pessoal do atalho (só o hash fica guardado)
 --   A cada 5 s o Supabase Cron chama fastrep_disparar_push(): se há aviso vencendo, chama a
 --   Edge Function descanso-push, que espera até o segundo certo e envia a notificação.
 --   As chaves VAPID ficam no Vault (segredo 'fastrep_vapid'), criadas à parte.
@@ -37,24 +35,11 @@ create table if not exists public.push_agendados (
 );
 create index if not exists push_agendados_pendentes on public.push_agendados (enviar_em) where enviado_em is null;
 
-create table if not exists public.treino_contexto (
-  user_id uuid primary key default auth.uid() references auth.users (id) on delete cascade,
-  dados jsonb not null,
-  atualizado_em timestamptz not null default now()
-);
-
-create table if not exists public.atalho_tokens (
-  user_id uuid primary key default auth.uid() references auth.users (id) on delete cascade,
-  token_hash text not null unique,
-  criado_em timestamptz not null default now(),
-  usado_em timestamptz
-);
-
 -- ---------- RLS: cada conta só vê o que é seu ----------
 do $$
 declare t text;
 begin
-  foreach t in array array['push_inscricoes', 'push_agendados', 'treino_contexto', 'atalho_tokens'] loop
+  foreach t in array array['push_inscricoes', 'push_agendados'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists "dono le" on public.%I', t);
     execute format('drop policy if exists "dono cria" on public.%I', t);

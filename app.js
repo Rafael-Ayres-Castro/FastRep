@@ -301,8 +301,6 @@ async function baixarDoServidor() {
     incluirExerciciosDoCache();
   }
   semearPlanoSeNecessario();
-  concluirPeloAtalho();       // séries que vieram do atalho do iPhone fecham o exercício aqui
-  publicarContextoTreino();
   atualizarTelaComDados();
   if (fila.length) processarFila();
 }
@@ -1517,7 +1515,6 @@ function abrirExercicioSemNavegar(nome) {
   const doPlano = valoresIniciaisPlano(nome, estado.dia);
   if (doPlano) { estado.reps = doPlano.reps; estado.carga = doPlano.carga; }
   estado.semCarga = estado.carga == null;
-  if (treinoAtivo()) publicarContextoTreino();
 }
 
 function abrirExercicio(nome) {
@@ -1708,7 +1705,6 @@ function registrarSerie() {
   gravarCache();
   enfileirarInsert(serie);
   aposRegistrarSerie(serie);   // com as séries de trabalho completas, sai a recomendação
-  publicarContextoTreino();
 
   vibrar(18);
   liberarSom();
@@ -1838,7 +1834,6 @@ function comecarTreino(dia) {
   const inicio = new Date().toISOString();
   const sessao = criarSessaoTreino(dia, inicio);
   store.gravar(CHAVES.ativo, { dia, inicio, sessao_id: sessao.id });
-  publicarContextoTreino();
   vibrar(18);
   atualizarAoVivo({ entrar: true });
   if (estado.tela === 'treino') renderBotaoTreino();
@@ -1855,7 +1850,6 @@ function finalizarTreino() {
   encerrarSessao(a, Date.now());   // exercícios pela metade também ganham recomendação
   const resumo = series.length ? montarResumo(a, series, Date.now()) : null;
   store.gravar(CHAVES.ativo, null);
-  publicarContextoTreino();
   processarFila();
   pararDescanso();
   vibrar(25);
@@ -4251,7 +4245,6 @@ function avisoConta(texto) {
 function abrirSheetConta() {
   if (!usuario) return;
   vibrar(5);
-  esquecerCodigoAtalho();   // o código do atalho só aparece logo depois de criado
   renderSheetConta();
   mostrarSheet($('#sheet-conta'));
   // Guarda já a sessão em uso: é ela que permite voltar para esta conta depois.

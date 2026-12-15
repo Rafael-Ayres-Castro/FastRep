@@ -86,37 +86,8 @@ Para desligar: o mesmo botão, ou Ajustes → Notificações → FastRep.
 
 Como funciona: o app grava "avisar às HH:MM:SS" em `push_agendados`. A cada 5 s o Supabase Cron chama `fastrep_disparar_push()`, que entrega os avisos que vencem em seguida à Edge Function `descanso-push`. Ela espera até o segundo certo, confere se o descanso não mudou e envia o Web Push (VAPID e cifra aes128gcm feitos com WebCrypto, sem bibliotecas). A chave privada VAPID fica no Vault do Supabase (segredo `fastrep_vapid`); a pública está em `push.js`.
 
-## Atalho Registrar série (iPhone)
-
-Um atalho do app **Atalhos** registra a série sem abrir o FastRep: pergunta as repetições e a carga, já preenchidas com a meta de hoje, e grava no Supabase como se fosse no app (entra na progressão, no histórico e agenda o aviso do descanso). Pode ficar na tela de bloqueio (iOS 18), na Central de Controle, num widget, no botão de Ação ou ser chamado pela Siri.
-
-**1. Gere o código** no app: avatar → **Atalho do iPhone**. Aparecem o código e dois botões para copiar o código e o endereço. O código só aparece nessa hora; tocar de novo gera outro (o anterior para de funcionar).
-
-**2. Monte o atalho** no app Atalhos → **+** → nome **Registrar série**, com estas ações, nesta ordem:
-
-1. **Obter Conteúdo do URL**: cole o endereço. Toque na seta (›) → **Cabeçalhos** → **Adicionar novo cabeçalho**: chave `x-fastrep-token`, valor = o código.
-2. **Obter Valor do Dicionário**: Obter **Valor** de `reps` em **Conteúdo do URL**.
-3. **Se** **Valor do Dicionário** **não tem nenhum valor**:
-   - **Obter Valor do Dicionário**: `mensagem` em **Conteúdo do URL** → **Mostrar Notificação** com esse valor → **Parar Este Atalho**.
-   - **Fim do Se**.
-4. **Obter Valor do Dicionário**: `titulo` em **Conteúdo do URL**.
-5. **Pedir Entrada**: tipo **Número**, pergunta = o `titulo` do passo 4, resposta padrão = o `reps` do passo 2. (Toque em cada variável para renomear: "Reps".)
-6. **Obter Valor do Dicionário**: `carga` em **Conteúdo do URL**.
-7. **Pedir Entrada**: tipo **Número**, pergunta `Carga (kg)`, resposta padrão = o `carga` do passo 6, **Permitir Decimais** ligado. (Exercício sem carga: deixe em branco.)
-8. **Obter Conteúdo do URL**: o mesmo endereço, **Método POST**, o mesmo cabeçalho `x-fastrep-token`, **Corpo da Solicitação: JSON** com dois campos de **Texto**: `reps` = Entrada Fornecida do passo 5, `carga` = Entrada Fornecida do passo 7.
-9. **Obter Valor do Dicionário**: `mensagem` em **Conteúdo do URL** → **Mostrar Notificação** com esse valor.
-
-**3. Coloque onde quiser**:
-
-- Tela de bloqueio (iOS 18): segure a tela bloqueada → **Personalizar** → **Tela Bloqueada** → toque num controle de baixo → **Atalho** → Registrar série.
-- Central de Controle: puxe a Central → **+** → **Adicionar um Controle** → **Atalho**.
-- Widget: tela de início → segure → **Editar** → **Adicionar Widget** → **Atalhos**.
-- Siri: "E aí Siri, registrar série".
-
-Como funciona: o app publica o treino em andamento (exercícios, metas e o atual) em `treino_contexto` ao começar o treino, abrir um exercício e registrar. A Edge Function `registrar-serie` reconhece a conta pelo hash do código (`atalho_tokens`), sugere a próxima série (passa sozinha para o próximo exercício do plano quando as séries terminam) e grava a série com a sessão e a meta do plano. Toque duplo não registra duas vezes. Quando o app abre, a sincronização traz as séries e, se o exercício completou as séries do plano, calcula a recomendação. Só funciona com um treino começado no app nas últimas 5 horas.
-
 ### Servidor (já aplicado no projeto FastRep)
 
-- `supabase/push-e-atalho.sql`: tabelas `push_inscricoes`, `push_agendados`, `treino_contexto`, `atalho_tokens` (RLS: cada um só vê o que é seu), extensões `pg_cron` e `pg_net`, funções e agendamentos.
-- `supabase/functions/descanso-push` e `supabase/functions/registrar-serie`: Edge Functions, publicadas sem verificação de JWT (a primeira só age sobre avisos já separados pelo banco; a segunda autentica pelo código do atalho).
+- `supabase/aviso-descanso.sql`: tabelas `push_inscricoes` e `push_agendados` (RLS: cada um só vê o que é seu), extensões `pg_cron` e `pg_net`, funções e agendamentos.
+- `supabase/functions/descanso-push`: Edge Function publicada sem verificação de JWT (só age sobre avisos já separados pelo banco).
 - Chaves VAPID: segredo `fastrep_vapid` no Vault (`{"publicKey": "...", "privateJwk": {...}}`). Trocar as chaves exige atualizar `VAPID_PUBLICA` em `push.js` e religar o aviso nos aparelhos.

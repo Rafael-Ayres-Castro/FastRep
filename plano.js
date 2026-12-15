@@ -565,21 +565,6 @@ function aposRegistrarSerie(serie) {
   }
 }
 
-/* Séries registradas fora do app (atalho do iPhone) chegam pela sincronização: o exercício
-   que completou as séries do plano ganha a recomendação como se tivesse sido aqui. */
-function concluirPeloAtalho() {
-  const a = treinoAtivo();
-  if (!a || !a.sessao_id || !linhaDe('sessoes', a.sessao_id)) return;
-  const p = planoQueGuia();
-  if (!p) return;
-  exerciciosDoPlano(p, a.dia).forEach((pe) => {
-    const e = linhaDe('exercicio_sessoes', idPar(a.sessao_id, pe.id));
-    if (e && e.concluido_em) return;
-    const feitas = seriesDaExSessao(a.sessao_id, pe.id).filter(ehTrabalho).length;
-    if (feitas >= pe.series) concluirExercicio(pe, a.sessao_id, { automatico: true });
-  });
-}
-
 /* Fecha a sessão: exercícios que ficaram pela metade também ganham recomendação. */
 function encerrarSessao(a, fimMs) {
   const s = a && a.sessao_id ? linhaDe('sessoes', a.sessao_id) : null;

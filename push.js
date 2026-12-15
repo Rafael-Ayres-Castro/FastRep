@@ -1,20 +1,13 @@
 /* =====================================================================
-   AVISOS E ATALHO
-   1. Aviso de fim do descanso (Web Push): ao começar o descanso o app grava no Supabase
-      "avisar às HH:MM:SS" (push_agendados). O servidor manda a notificação na hora certa,
-      mesmo com o app fechado. Pausar, ajustar ou pular o descanso atualiza ou cancela.
-      No iPhone exige iOS 16.4+, o app instalado na tela de início e a permissão.
-   2. Atalho "Registrar série" (app Atalhos do iPhone): um código pessoal gerado aqui fica
-      dentro do atalho, que chama a Edge Function registrar-serie. Para ela saber o treino
-      em andamento, o app publica o contexto (exercícios, metas, exercício atual) em
-      treino_contexto sempre que o treino muda.
+   AVISO DE FIM DO DESCANSO (Web Push)
+   Ao começar o descanso o app grava no Supabase "avisar às HH:MM:SS" (push_agendados).
+   O servidor manda a notificação na hora certa, mesmo com o app fechado. Pausar, ajustar
+   ou pular o descanso atualiza ou cancela. No iPhone exige iOS 16.4+, o app instalado na
+   tela de início e a permissão.
    ===================================================================== */
 
 const VAPID_PUBLICA = 'BLiLBoOJh85gu_s4plc9-9qczrJlhFrUZgUw1HcTq5VQ9JWFlHWlO0_JZ2_3-0xBTHf0hMrB_kLxt-uvR4S4fTE';
-const URL_ATALHO = `${SUPABASE_URL}/functions/v1/registrar-serie`;
-const GUIA_ATALHO = 'https://github.com/Rafael-Ayres-Castro/FastRep#atalho-registrar-s%C3%A9rie-iphone';
 const CHAVE_PUSH = 'fastrep.push';       // { ligado, conta, endpoint } deste aparelho
-const CHAVE_ATALHO = 'fastrep.atalho';   // contas com atalho criado neste aparelho
 
 const lerJson = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (_) { return d; } };
 const gravarJson = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* cheio */ } };
@@ -112,81 +105,9 @@ function cancelarAvisoDescanso(d) {
   sb.from('push_agendados').delete().eq('id', d.id).then(({ error }) => { if (error) console.warn('Push: aviso não cancelado', error); });
 }
 
-/* ---------- Contexto do treino para o atalho ---------- */
+/* ---------- Tela: Conta → Aviso do descanso ---------- */
 
-const atalhoNesteAparelho = () => !!(usuario && lerJson(CHAVE_ATALHO, []).includes(usuario.id));
-let contextoAtual = null;
-let timerContexto = null;
-
-function montarContextoTreino() {
-  const a = treinoAtivo();
-  if (!a) return { ativo: false };
-  const sessao = a.sessao_id ? linhaDe('sessoes', a.sessao_id) : null;
-  const p = planoQueGuia();
-  const doPlano = p && sessao ? itensDoTreino(p, a.dia).map((it) => it.pe) : [];
-  const exercicios = doPlano.map((pe) => {
-    const alvo = alvoDe(pe, sessao.id);
-    return { nome: pe.nome, pe_id: pe.id, plano_id: pe.plano_id, series: pe.series, reps: alvo.reps, carga: alvo.carga, descanso: pe.descanso_seg };
-  });
-  const noPlano = new Set(exercicios.map((e) => e.nome.toLowerCase()));
-  (exerciciosPorDia[a.dia] || []).filter((n) => !noPlano.has(n.toLowerCase())).forEach((nome) => {
-    const ult = ultimaSerieDe(nome);
-    const padrao = padraoDe(nome);
-    exercicios.push({
-      nome, series: null, reps: [padrao.reps ?? (ult ? ult.repeticoes : REPS_PADRAO)],
-      carga: padrao.carga ?? (ult ? ult.carga_kg : null), descanso: descansoDe(nome),
-    });
-  });
-  const noExercicio = estado.tela === 'exercicio' && estado.dia === a.dia && estado.exercicio;
-  const atual = noExercicio || (contextoAtual && contextoAtual.inicio === a.inicio ? contextoAtual.atual : null) || (exercicios[0] || {}).nome || null;
-  let sessaoLinha = null;
-  if (sessao) { const { user_id: _u, ...resto } = sessao; sessaoLinha = resto; }
-  return { ativo: true, inicio: a.inicio, dia: a.dia, atual, sessao: sessaoLinha, exercicios };
-}
-
-/** Chamado quando o treino muda (começar, abrir exercício, registrar, finalizar). */
-function publicarContextoTreino() {
-  if (!atalhoNesteAparelho()) return;
-  clearTimeout(timerContexto);
-  timerContexto = setTimeout(async () => {
-    if (!usuario || !navigator.onLine) return;
-    const dados = montarContextoTreino();
-    if (contextoAtual && JSON.stringify(contextoAtual) === JSON.stringify(dados)) return;
-    const { error } = await sb.from('treino_contexto').upsert({ user_id: usuario.id, dados, atualizado_em: new Date().toISOString() }, { onConflict: 'user_id' });
-    if (error) console.warn('Atalho: contexto do treino não enviado', error);
-    else contextoAtual = dados;
-  }, 350);
-}
-
-/* ---------- Código do atalho ---------- */
-
-async function sha256Hex(txt) {
-  const b = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt)));
-  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-}
-
-function novoCodigoAtalho() {
-  const b = crypto.getRandomValues(new Uint8Array(24));
-  return 'fr_' + btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-async function criarCodigoAtalho() {
-  const codigo = novoCodigoAtalho();
-  const { error } = await sb.from('atalho_tokens').upsert({ user_id: usuario.id, token_hash: await sha256Hex(codigo), criado_em: new Date().toISOString(), usado_em: null }, { onConflict: 'user_id' });
-  if (error) throw error;
-  const contas = lerJson(CHAVE_ATALHO, []);
-  if (!contas.includes(usuario.id)) gravarJson(CHAVE_ATALHO, [...contas, usuario.id]);
-  contextoAtual = null;
-  publicarContextoTreino();
-  return codigo;
-}
-
-/* ---------- Tela: Conta → Avisos e atalho ---------- */
-
-let codigoMostrado = null;   // só aparece uma vez, logo depois de criado
-const esquecerCodigoAtalho = () => { codigoMostrado = null; };
-
-async function renderAvisosConta() {
+function renderAvisosConta() {
   const sw = $('#push-switch');
   const sub = $('#push-sub');
   sw.checked = pushLigado();
@@ -201,25 +122,6 @@ async function renderAvisosConta() {
   } else {
     sw.disabled = false;
     sub.hidden = true;
-  }
-
-  const painel = $('#atalho-painel');
-  painel.hidden = !codigoMostrado;
-  if (codigoMostrado) $('#atalho-codigo').textContent = codigoMostrado;
-  $('#atalho-sub').textContent = atalhoNesteAparelho() ? 'Ligado' : '';
-  if (!usuario || !navigator.onLine) return;
-  const { data } = await sb.from('atalho_tokens').select('usado_em').eq('user_id', usuario.id).maybeSingle();
-  // Já existe: tocar gera um código novo (o anterior para de funcionar).
-  $('#atalho-ic').innerHTML = data
-    ? '<svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>'
-    : '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>';
-  $('#atalho-gerar').setAttribute('aria-label', data ? 'Atalho do iPhone: gerar código novo' : 'Atalho do iPhone: criar código');
-  if (data) {
-    const contas = lerJson(CHAVE_ATALHO, []);
-    if (!contas.includes(usuario.id)) { gravarJson(CHAVE_ATALHO, [...contas, usuario.id]); publicarContextoTreino(); }
-    $('#atalho-sub').textContent = 'Ligado';
-  } else {
-    $('#atalho-sub').textContent = '';
   }
 }
 
@@ -241,37 +143,6 @@ async function alternarPush() {
   renderAvisosConta();
 }
 
-async function gerarCodigoAtalho() {
-  const btn = $('#atalho-gerar');
-  if (!navigator.onLine) { avisoConta('Sem conexão. Conecte-se para criar o código.'); return; }
-  vibrar(8);
-  btn.classList.add('is-carregando');
-  try {
-    codigoMostrado = await criarCodigoAtalho();
-    avisoConta(null);
-  } catch (e) {
-    console.warn(e);
-    avisoConta('Não deu para criar o código agora. Tente de novo.');
-  }
-  btn.classList.remove('is-carregando');
-  await renderAvisosConta();
-  if (codigoMostrado) $('#atalho-painel').scrollIntoView({ block: 'nearest', behavior: MOVE_REDUZIDO() ? 'auto' : 'smooth' });
-}
-
-async function copiarTexto(txt, botao) {
-  try { await navigator.clipboard.writeText(txt); } catch (_) {
-    const t = Object.assign(document.createElement('textarea'), { value: txt });
-    document.body.append(t); t.select(); document.execCommand('copy'); t.remove();
-  }
-  vibrar(10);
-  botao.classList.add('is-copiado');
-  setTimeout(() => botao.classList.remove('is-copiado'), 1400);
-}
-
 function ligarAvisos() {
   $('#push-switch').addEventListener('change', alternarPush);
-  $('#atalho-gerar').addEventListener('click', gerarCodigoAtalho);
-  $('#atalho-copiar').addEventListener('click', (e) => copiarTexto(codigoMostrado || '', e.currentTarget));
-  $('#atalho-copiar-url').addEventListener('click', (e) => copiarTexto(URL_ATALHO, e.currentTarget));
-  $('#atalho-guia').href = GUIA_ATALHO;
 }
