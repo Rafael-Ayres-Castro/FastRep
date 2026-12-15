@@ -1,6 +1,6 @@
 /* Service worker básico: guarda o app no aparelho para abrir offline.
    Ao alterar qualquer arquivo do app, aumente a VERSAO para forçar atualização. */
-const VERSAO = 'fastrep-v43';
+const VERSAO = 'fastrep-v44';
 
 const ARQUIVOS = [
   './',
@@ -9,6 +9,7 @@ const ARQUIVOS = [
   './progressao.js',
   './app.js',
   './plano.js',
+  './push.js',
   './manifest.json',
   './vendor/supabase.min.js',
   './icons/icon.svg',
@@ -76,4 +77,38 @@ self.addEventListener('fetch', (event) => {
       })
       .catch(() => caches.match(req))
   );
+});
+
+/* Aviso de fim do descanso, enviado pelo servidor (Edge Function descanso-push).
+   Com o app aberto na tela, o próprio app já vibra e mostra o aviso: a notificação
+   sai silenciosa e some na hora (o iOS exige mostrar uma a cada push). */
+self.addEventListener('push', (event) => {
+  let m = {};
+  try { m = event.data ? event.data.json() : {}; } catch (_) { m = { titulo: event.data && event.data.text() }; }
+  event.waitUntil((async () => {
+    const janelas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const aberto = janelas.some((c) => c.visibilityState === 'visible' && c.focused);
+    const tag = m.tag || 'descanso';
+    await self.registration.showNotification(m.titulo || 'Descanso acabou', {
+      body: m.corpo || '',
+      tag,
+      renotify: !aberto,
+      silent: aberto,
+      icon: './icons/icon-192.png',
+      badge: './icons/icon-192.png',
+      data: { url: m.url || './' },
+    });
+    if (aberto) (await self.registration.getNotifications({ tag })).forEach((n) => n.close());
+  })());
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const destino = new URL((event.notification.data && event.notification.data.url) || './', self.registration.scope).href;
+  event.waitUntil((async () => {
+    const janelas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const app = janelas.find((c) => c.url.startsWith(self.registration.scope));
+    if (app) return app.focus();
+    return self.clients.openWindow(destino);
+  })());
 });

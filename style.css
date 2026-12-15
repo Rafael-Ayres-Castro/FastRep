@@ -1052,6 +1052,49 @@ body.sem-conta .view, body.sem-conta .tabbar, body.sem-conta .ao-vivo { display:
 .conta-linha.is-sair, .conta-linha.is-sair .conta-ic { color: var(--danger); }
 .conta-aviso { margin: -6px 0 0; font-size: 15px; font-weight: 500; color: var(--danger); text-align: center; }
 
+/* Avisos e atalho */
+.conta-ic.is-aviso { color: var(--accent); }
+.conta-ic.is-atalho { color: #7A5AF8; }
+.conta-linha-sub { display: block; margin-top: 2px; font-size: 15px; font-weight: 500; color: var(--text-2); }
+.conta-linha-sub:empty { display: none; }
+.conta-linha-sub.is-ok { color: var(--ok); }
+label.conta-linha { cursor: pointer; }
+.conta-switch {
+  appearance: none; -webkit-appearance: none; flex-shrink: 0; margin: 0;
+  width: 51px; height: 31px; border-radius: 999px; position: relative;
+  background: var(--line); transition: background-color 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.conta-switch::before {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%;
+  background: #FFFFFF; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  transition: transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.conta-switch:checked { background: var(--ok); }
+.conta-switch:checked::before { transform: translateX(20px); }
+.conta-switch:disabled { opacity: 0.4; }
+.atalho-painel { padding: 4px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
+.atalho-painel:not([hidden]) { animation: atalho-entra 220ms cubic-bezier(0.23, 1, 0.32, 1); }
+@keyframes atalho-entra { from { opacity: 0; transform: translateY(-6px); } }
+.atalho-codigo {
+  display: block; padding: 14px; border-radius: 12px; background: var(--surface);
+  font: 600 17px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.01em;
+  overflow-wrap: anywhere; user-select: all; -webkit-user-select: all;
+}
+.atalho-acoes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.atalho-btn {
+  min-height: 64px; border-radius: 12px; background: var(--surface); color: var(--text);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  font-size: 15px; font-weight: 600; text-decoration: none;
+  transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), background-color 160ms ease;
+}
+.atalho-btn:active { transform: scale(0.97); }
+.atalho-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.atalho-btn.is-copiado { background: var(--ok-bg); color: var(--ok); }
+@media (prefers-reduced-motion: reduce) {
+  .atalho-painel:not([hidden]) { animation: none; }
+  .conta-switch, .conta-switch::before { transition: none; }
+}
+
 /* Login aberto para adicionar conta: um X para voltar à conta em uso */
 .login-fechar {
   position: absolute; z-index: 2;

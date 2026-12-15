@@ -301,6 +301,8 @@ async function baixarDoServidor() {
     incluirExerciciosDoCache();
   }
   semearPlanoSeNecessario();
+  concluirPeloAtalho();       // séries que vieram do atalho do iPhone fecham o exercício aqui
+  publicarContextoTreino();
   atualizarTelaComDados();
   if (fila.length) processarFila();
 }
@@ -399,6 +401,7 @@ function atualizarTelaComDados() {
 async function sincronizar() {
   await processarFila();
   await baixarDoServidor();
+  conferirPush();
 }
 
 function atualizarSync() {
@@ -1514,6 +1517,7 @@ function abrirExercicioSemNavegar(nome) {
   const doPlano = valoresIniciaisPlano(nome, estado.dia);
   if (doPlano) { estado.reps = doPlano.reps; estado.carga = doPlano.carga; }
   estado.semCarga = estado.carga == null;
+  if (treinoAtivo()) publicarContextoTreino();
 }
 
 function abrirExercicio(nome) {
@@ -1704,6 +1708,7 @@ function registrarSerie() {
   gravarCache();
   enfileirarInsert(serie);
   aposRegistrarSerie(serie);   // com as séries de trabalho completas, sai a recomendação
+  publicarContextoTreino();
 
   vibrar(18);
   liberarSom();
@@ -1833,6 +1838,7 @@ function comecarTreino(dia) {
   const inicio = new Date().toISOString();
   const sessao = criarSessaoTreino(dia, inicio);
   store.gravar(CHAVES.ativo, { dia, inicio, sessao_id: sessao.id });
+  publicarContextoTreino();
   vibrar(18);
   atualizarAoVivo({ entrar: true });
   if (estado.tela === 'treino') renderBotaoTreino();
@@ -1849,6 +1855,7 @@ function finalizarTreino() {
   encerrarSessao(a, Date.now());   // exercícios pela metade também ganham recomendação
   const resumo = series.length ? montarResumo(a, series, Date.now()) : null;
   store.gravar(CHAVES.ativo, null);
+  publicarContextoTreino();
   processarFila();
   pararDescanso();
   vibrar(25);
@@ -1998,7 +2005,11 @@ function comecarDescanso(nome, dia) {
   const seg = descansoDoPlano(nome, dia) ?? descansoDe(nome);
   if (!seg) { pararDescanso(); return; }
   const agora = Date.now();
-  store.gravar(CHAVES.descanso, { inicio: agora, fim: agora + seg * 1000, exercicio: nome, dia });
+  const antes = descansoAtivo();
+  if (antes) cancelarAvisoDescanso(antes);
+  const d = { id: uuid(), inicio: agora, fim: agora + seg * 1000, exercicio: nome, dia };
+  store.gravar(CHAVES.descanso, d);
+  agendarAvisoDescanso(d);   // notificação no fim, mesmo com o app fechado (push.js)
   renderDescanso({ animarArco: true });
 }
 
@@ -2011,6 +2022,7 @@ function ajustarDescanso(seg) {
   // Mais tempo do que o total de antes: a volta inteira passa a valer o novo total.
   if (d.fim - d.inicio < d.fim - agora) d.inicio = agora;
   store.gravar(CHAVES.descanso, d);
+  agendarAvisoDescanso(d);
   renderDescanso({ animarArco: true });
 }
 
@@ -2027,13 +2039,16 @@ function alternarPausaDescanso() {
     d.pausa = agora;
   }
   store.gravar(CHAVES.descanso, d);
+  if (d.pausa) cancelarAvisoDescanso(d); else agendarAvisoDescanso(d);
   vibrar(12);
   segundoMostrado = null;
   renderDescanso({ animarArco: true });
 }
 
 function pararDescanso() {
-  if (!descansoAtivo()) return;
+  const d = descansoAtivo();
+  if (!d) return;
+  cancelarAvisoDescanso(d);
   store.gravar(CHAVES.descanso, null);
   renderDescanso();
 }
@@ -4224,6 +4239,7 @@ function renderSheetConta() {
   $('#conta-trocar').hidden = !outras.length;
   $('#conta-sair-todas').hidden = !outras.length;
   avisoConta(null);
+  renderAvisosConta();
 }
 
 function avisoConta(texto) {
@@ -4235,6 +4251,7 @@ function avisoConta(texto) {
 function abrirSheetConta() {
   if (!usuario) return;
   vibrar(5);
+  esquecerCodigoAtalho();   // o código do atalho só aparece logo depois de criado
   renderSheetConta();
   mostrarSheet($('#sheet-conta'));
   // Guarda já a sessão em uso: é ela que permite voltar para esta conta depois.
@@ -4561,6 +4578,7 @@ function iniciar() {
   ligarResumo();
   ligarCatalogo();
   ligarPlano();
+  ligarAvisos();
   $('#ex-foto').addEventListener('click', () => { vibrar(5); abrirFotoZoom($('#ex-foto'), extrasDe(estado.exercicio).foto); });
   $('#foto-zoom').addEventListener('click', fecharFotoZoom);
 
