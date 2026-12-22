@@ -81,8 +81,6 @@ const el = (tag, classe, texto) => {
    funcionando só no aparelho e sobe sozinho quando elas aparecerem.
    ===================================================================== */
 
-const ZERADO_EM = Date.parse('2026-12-22T17:30:00Z');   // recomeço do histórico, véspera do início do plano
-
 let prog = null;
 let semTabelasPlano = false;   // o banco ainda não tem as tabelas do plano
 let semColunasSerie = false;   // a tabela "series" ainda não tem as colunas novas
@@ -173,7 +171,7 @@ function normalizarLinha(l) {
 function mesclarProgressao(serv) {
   if (!serv) return;
   const d = progDados();
-  // O histórico foi zerado: sessão de antes disso guardada no aparelho não volta para o banco.
+  // O histórico foi zerado: sessão de antes disso não aparece nem sobe de novo.
   const antiga = (s) => Date.parse(s.inicio) < ZERADO_EM;
   Object.values(d.sessoes).filter(antiga).forEach((s) => { delete d.sessoes[s.id]; });
   serv = { ...serv, sessoes: serv.sessoes.filter((s) => !antiga(s)) };

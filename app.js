@@ -68,13 +68,19 @@ const SUPABASE_URL = 'https://oxakvkbodlmkeaijtodi.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_bWGQ4gLLbKzrfc9D64rWHA_ok-7rmE-';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-/** Lê todas as séries do Supabase, em páginas (o limite por consulta é 1000 linhas). */
+/* O histórico recomeçou do zero na véspera do início do plano. O que é anterior continua
+   guardado no banco, mas o app não baixa nem mostra. Voltar esta data traz tudo de volta. */
+const ZERADO_EM = Date.parse('2026-12-22T17:30:00Z');
+const lerCache = () => store.ler(CHAVES.cache, []).filter((s) => Date.parse(s.criado_em) >= ZERADO_EM);
+
+/** Lê as séries do Supabase, em páginas (o limite por consulta é 1000 linhas). */
 async function buscarSeries() {
   const TAMANHO = 1000;
   const todas = [];
   for (let de = 0; ; de += TAMANHO) {
     const { data, error } = await sb.from('series')
       .select('*')
+      .gte('criado_em', new Date(ZERADO_EM).toISOString())
       .order('criado_em')
       .order('id')
       .range(de, de + TAMANHO - 1);
@@ -158,7 +164,7 @@ async function salvarExercicio(linha) {
    ===================================================================== */
 
 let usuario = null;   // conta logada (sb.auth); sem ela nada vai nem vem do servidor
-let cache = store.ler(CHAVES.cache, []);
+let cache = lerCache();
 let fila = store.ler(CHAVES.fila, []);
 let sincronizando = false;
 let erroSync = false;
@@ -4073,7 +4079,7 @@ function restaurarDadosDaConta(id) {
     try { localStorage.setItem(CHAVES[k], v); } catch (e) { /* sem armazenamento */ }
   });
   try { localStorage.removeItem(CHAVES.dadosDe + id); } catch (e) { /* sem armazenamento */ }
-  cache = store.ler(CHAVES.cache, []);
+  cache = lerCache();
   fila = store.ler(CHAVES.fila, []);
   exerciciosPorDia = Object.assign({ A: [], B: [], C: [], D: [] }, store.ler(CHAVES.exercicios, {}));
   esquecerProgressaoCarregada();
