@@ -252,7 +252,7 @@ async function processarFila() {
     if (geracao !== geracaoConta) return;
     erroSync = true;
     clearTimeout(retryTimer);
-    retryTimer = setTimeout(processarFila, 15000);
+    if (appNaTela()) retryTimer = setTimeout(processarFila, 15000);   // fora da tela, tenta ao voltar
   } finally {
     sincronizando = false;
     if (geracao !== geracaoConta) sincronizar();   // a conta nova ficou esperando
@@ -1810,6 +1810,29 @@ function ligarControlesExercicio() {
 const LIMITE_TREINO = 5 * 3600000;   // esquecido ligado por mais de 5 h: encerra sozinho
 let timerAoVivo = null;
 
+/* Tempo de Uso do iPhone: fora da tela o app fica parado de verdade. Cronômetros, som e
+   trava de tela são soltos ao sair e voltam ao abrir; as contas vêm do relógio, então nada
+   se perde. O aviso do descanso chega por notificação (push.js), sem o app rodando. */
+const appNaTela = () => document.visibilityState === 'visible';
+let timerVirada = null;
+
+function pausarForaDaTela() {
+  clearInterval(timerAoVivo); timerAoVivo = null;
+  clearInterval(timerDescanso); timerDescanso = null;
+  clearInterval(timerVirada); timerVirada = null;
+  clearTimeout(retryTimer);
+  segundoMostrado = null;
+  manterTelaAcesa(false);
+  if (audioDescanso && audioDescanso.state === 'running') audioDescanso.suspend().catch(() => {});
+}
+
+function retomarNaTela() {
+  vigiarVirada();
+  atualizarAoVivo();
+  if (descansoAtivo() && audioDescanso && audioDescanso.state !== 'running') audioDescanso.resume().catch(() => {});
+  renderDescanso({ animarArco: true });
+}
+
 function treinoAtivo() {
   const a = store.ler(CHAVES.ativo, null);
   if (!a) return null;
@@ -1913,7 +1936,7 @@ function atualizarAoVivo({ entrar = false } = {}) {
   }
   el.setAttribute('aria-label', `${NOMES_TREINO[a.dia]} em andamento, ${txt}. Abrir treino`);
   tickAoVivo();
-  if (!timerAoVivo) timerAoVivo = setInterval(tickAoVivo, 1000);
+  if (!timerAoVivo && appNaTela()) timerAoVivo = setInterval(tickAoVivo, 1000);
   if (entrar && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     el.animate([{ opacity: 0, transform: 'scale(0.92)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
   }
@@ -1981,7 +2004,8 @@ function vibrarFim() {
   [0, 170, 340].forEach((ms) => setTimeout(() => vibrar(), ms));
 }
 
-// Tela acesa durante o descanso: assim o aviso toca em vez de o iPhone bloquear.
+// Sem notificação ligada, a tela fica acesa no descanso para o aviso tocar. Com ela ligada o
+// iPhone pode bloquear: o aviso chega do mesmo jeito e o descanso não conta como tempo de uso.
 async function manterTelaAcesa(sim) {
   try {
     if (sim && !travaTela && navigator.wakeLock && document.visibilityState === 'visible') {
@@ -2067,10 +2091,10 @@ function renderDescanso({ animarArco = false } = {}) {
     manterTelaAcesa(false);
     return;
   }
-  manterTelaAcesa(true);
+  manterTelaAcesa(!pushLigado());
   if (naTela && (animarArco || !antes)) animarArcoDescanso(d);
   tickDescanso();
-  if (!timerDescanso) timerDescanso = setInterval(tickDescanso, 250);
+  if (!timerDescanso && appNaTela()) timerDescanso = setInterval(tickDescanso, 250);
 }
 
 // O arco esvazia sozinho até o fim (animação linear do navegador, sem trabalho a cada quadro).
@@ -2170,9 +2194,10 @@ function ligarDescanso() {
   $('#aviso-desc').addEventListener('pointerdown', (e) => { y0 = e.clientY; });
   $('#aviso-desc').addEventListener('pointermove', (e) => { if (y0 != null && e.clientY - y0 < -12) { y0 = null; esconderAvisoDescanso(); } });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') renderDescanso({ animarArco: true });
-    else segundoMostrado = null;
+    if (appNaTela()) retomarNaTela(); else pausarForaDaTela();
   });
+  window.addEventListener('pagehide', pausarForaDaTela);
+  window.addEventListener('pageshow', (e) => { if (e.persisted && appNaTela()) retomarNaTela(); });
 }
 
 /* Foto do exercício em tamanho grande, crescendo a partir da miniatura. */
@@ -4518,6 +4543,17 @@ function voltar() {
   else mostrar('inicio');
 }
 
+let diaVisto = null;
+function vigiarVirada() {
+  diaVisto = hojeChave();
+  if (timerVirada || !appNaTela()) return;
+  timerVirada = setInterval(() => {
+    if (hojeChave() === diaVisto) return;
+    diaVisto = hojeChave();
+    if (estado.tela === 'inicio') renderInicio();
+  }, 60000);
+}
+
 function iniciar() {
   // Sem um listener de toque, o Safari do iPhone não aplica :active e os botões não reagem à pressão.
   document.addEventListener('touchstart', () => {}, { passive: true });
@@ -4587,12 +4623,7 @@ function iniciar() {
     }
   });
   // Com o app aberto na virada do dia (e de domingo para segunda), a tela inicial se atualiza sozinha.
-  let diaVisto = hojeChave();
-  setInterval(() => {
-    if (hojeChave() === diaVisto) return;
-    diaVisto = hojeChave();
-    if (estado.tela === 'inicio') renderInicio();
-  }, 60000);
+  vigiarVirada();
 
   history.replaceState({ tela: 'inicio' }, '');
   mostrar('inicio');

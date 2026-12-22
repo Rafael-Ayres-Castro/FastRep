@@ -294,5 +294,15 @@ test('sessão reagendada: a rotação segue o último treino feito, não o dia d
   // Treino B feito numa quarta (reagendado): o próximo é C, na quinta seguinte.
   assert.deepEqual(P.proximoTreino(['A', 'B', 'C', 'D'], 'B', (c) => dia[c], '2026-12-23'), { codigo: 'C', data: '2026-12-24' });
   assert.deepEqual(P.proximoTreino(['A', 'B', 'C', 'D'], 'D', (c) => dia[c], '2026-12-26'), { codigo: 'A', data: '2026-12-28' });
-  assert.deepEqual(P.proximoTreino(['A', 'B', 'C', 'D'], null, (c) => dia[c], '2026-12-15'), { codigo: 'A', data: '2026-12-21' });
+  assert.deepEqual(P.proximoTreino(['A', 'B', 'C', 'D'], null, (c) => dia[c], '2026-12-21'), { codigo: 'A', data: '2026-12-21' });
+});
+
+test('plano que começa na quarta: o primeiro treino é o de quarta e a rotação segue a semana', () => {
+  const dia = { A: 1, B: 2, D: 3, C: 4 };
+  const ordem = ['A', 'B', 'D', 'C'];
+  const prox = (ult, hoje) => P.proximoTreino(ordem, ult, (c) => dia[c], hoje);
+  assert.equal(P.dataFinal('2026-12-23', 16), '2027-04-13');
+  assert.deepEqual(prox(null, '2026-12-23'), { codigo: 'D', data: '2026-12-23' });
+  assert.deepEqual(prox('D', '2026-12-24'), { codigo: 'C', data: '2026-12-24' });
+  assert.deepEqual(prox('C', '2026-12-25'), { codigo: 'A', data: '2026-12-28' });
 });

@@ -385,7 +385,12 @@
   function proximoTreino(ordem, ultimoCodigo, diaDaSemanaDe, hoje) {
     if (!ordem.length) return null;
     const i = ultimoCodigo ? ordem.indexOf(ultimoCodigo) : -1;
-    const codigo = ordem[(i + 1) % ordem.length];
+    let codigo = ordem[(i + 1) % ordem.length];
+    if (i < 0) {
+      // Nenhum treino feito ainda: começa pelo que cai primeiro na semana a partir de hoje.
+      const falta = (c) => { const d = diaDaSemanaDe(c); return d == null ? 7 : (d - meioDia(hoje).getDay() + 7) % 7; };
+      codigo = ordem.reduce((m, c) => (falta(c) < falta(m) ? c : m), ordem[0]);
+    }
     const alvo = diaDaSemanaDe(codigo);
     let data = hoje;
     if (alvo != null) {
