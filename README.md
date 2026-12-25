@@ -52,9 +52,16 @@ Ao alterar arquivos, aumente `VERSAO` em `sw.js` para o app atualizar no celular
 
 ## Plano de desenvolvimento e progressão de carga
 
-A aba **Plano** organiza um ciclo de treino (o primeiro, "Lean Bulk — 16 semanas", é criado na primeira vez que o app abre): datas, treinos ABCD, dias da semana, 26 exercícios com carga inicial, meta, faixa de repetições, incremento e descanso. Tudo é editável.
+A aba **Plano** organiza um ciclo de treino (o primeiro, "Lean Bulk — 16 semanas", é criado na primeira vez que o app abre): datas, treinos ABCD, dias da semana, 26 exercícios com carga inicial, meta, faixa de repetições, passo do equipamento e descanso. Tudo é editável.
 
-- **Motor de progressão** (`progressao.js`): regras fixas, sem IA. Todas as séries no máximo da faixa → sobe a carga e volta ao mínimo; senão mantém a carga e soma até 2 repetições; queda forte → reduz; dor, execução ruim, cargas misturadas ou série incompleta → revisão. A recomendação nunca altera o que foi registrado, e o usuário pode aceitar ou ajustar.
+- **Motor de progressão** (`progressao.js`): regras fixas, sem IA, baseadas no 1RM estimado (Epley: carga × (1 + reps ÷ 30)).
+  - *Conversão*: série feita com outra carga vira repetições equivalentes na carga da meta. Mais pesada, só com 5 reps ou mais. Com séries além do previsto, contam as de maior 1RM.
+  - *Sobe* quando todas as séries valem o máximo da faixa. A próxima carga é aquela em que o 1RM médio rende o mínimo da faixa, arredondada para o passo do equipamento e limitada a 20% (ou um passo). A meta começa no mínimo, ou nas reps previstas, se forem menos.
+  - *Mantém* nos outros casos: +1 repetição por série sobre o que foi feito.
+  - *Desce* um passo após 2 treinos seguidos com média abaixo da meta inicial da carga.
+  - Séries faltando repetem a carga e a meta; 3 semanas sem o exercício voltam à meta inicial.
+  - *Evolução*: 1RM médio contra o treino anterior; até 1% de diferença conta como "manteve".
+- **Subiu de peso**: ao bater o topo da faixa, uma folha comemora, mostra a carga ideal e pede o próximo peso que a máquina tem; a meta de repetições é calculada para ele. A recomendação nunca altera o que foi registrado, e dá para ajustar.
 - **Tela do exercício**: com plano, mostra a carga de hoje, a meta, a tabela Série · Última · Meta · Hoje, o aquecimento (que não conta para a progressão) e, ao terminar, a comparação com o treino anterior e a recomendação do próximo. Tocar numa série feita abre a correção; corrigir recalcula só a recomendação daquele dia.
 - **Descanso**: segure o centro do anel para pausar ou continuar.
 - **Relatório**: tabela final, evolução semanal, exportação em CSV e impressão/PDF.

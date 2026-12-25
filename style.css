@@ -1568,6 +1568,7 @@ body:not([data-tela="inicio"]):not([data-tela="historico"]):not([data-tela="graf
 .pp-n { font-size: 16px; font-weight: 700; color: var(--text-2); display: grid; place-items: center; }
 .pp-n svg { width: 17px; height: 17px; color: var(--warn); }
 .pp-ult { font-size: 17px; color: var(--text-2); }
+.pp-ult small { margin-left: 4px; font-size: 15px; font-weight: 500; }
 .pp-alvo { font-size: 20px; font-weight: 700; }
 .pp-linha.is-atual { background: var(--accent-bg); border-top-color: transparent; }
 .pp-linha.is-atual + .pp-linha { border-top-color: transparent; }
@@ -1614,12 +1615,7 @@ body:not([data-tela="inicio"]):not([data-tela="historico"]):not([data-tela="graf
 .pc-seta { color: var(--text-2); }
 .pc-seta svg { width: 18px; height: 18px; }
 .pc-delta { padding: 5px 10px; border-radius: 999px; font-size: 16px; font-weight: 700; background: var(--surface-2); white-space: nowrap; }
-.pc-delta.is-sobe { background: var(--ok-bg); color: var(--ok); }
-.pc-flags { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.pc-flag { min-height: 58px; padding: 6px 4px; border-radius: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: var(--surface-2); font-size: 13px; font-weight: 500; color: var(--text-2); text-align: center; line-height: 1.15; }
-.pc-flag svg { width: 20px; height: 20px; }
-.pc-flag[aria-pressed="true"][data-ruim="false"] { background: var(--ok-bg); color: var(--ok); }
-.pc-flag[data-ruim="true"] { background: var(--warn-bg); color: var(--warn); }
+.pc-delta.is-sobe, .pc-delta.is-nova { background: var(--ok-bg); color: var(--ok); }
 .pc-rec { display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 16px; background: var(--tom-bg); }
 .pc-rec-topo { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pc-acao { padding: 4px 12px; border-radius: 999px; background: var(--tom); color: #FFFFFF; font-size: 15px; font-weight: 700; }
@@ -1650,6 +1646,56 @@ body:not([data-tela="inicio"]):not([data-tela="historico"]):not([data-tela="graf
 .pc-seguir { height: 52px; padding: 0 18px; border-radius: 999px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; font-weight: 700; min-width: 0; }
 .pc-seguir span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pc-seguir svg { width: 20px; height: 20px; stroke-width: 2.4; }
+
+/* ---------- Subiu de peso: comemoração e próxima carga ---------- */
+.sheet-subida { max-height: 92dvh; }
+#subida-corpo { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
+.sb-topo { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.sb-topo h2 { margin: 8px 0 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em; }
+.sb-nome { margin: 0; font-size: 18px; font-weight: 500; color: var(--text); }
+.sb-trofeu { position: relative; width: 84px; height: 84px; border-radius: 50%; display: grid; place-items: center; background: var(--ok); color: #FFFFFF; }
+.sb-trofeu > svg { width: 42px; height: 42px; stroke-width: 2.2; }
+.sb-festa { position: absolute; inset: 0; pointer-events: none; }
+.sb-festa i { position: absolute; left: 50%; top: 50%; width: 9px; height: 9px; margin: -4.5px; border-radius: 3px; opacity: 0; background: var(--accent); }
+.sb-festa i:nth-child(3n + 1) { background: var(--ok); border-radius: 50%; }
+.sb-festa i:nth-child(3n + 2) { background: var(--blue); }
+.sb-ideal { display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 999px; background: var(--surface-2); font-size: 17px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.sb-ideal svg { width: 20px; height: 20px; color: var(--accent); }
+.sb-rot { margin-top: 4px; font-size: 18px; font-weight: 700; }
+.sb-campo { width: 100%; display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; align-items: center; gap: 10px; }
+.sb-campo button { height: 56px; border-radius: 50%; background: var(--surface-2); font-size: 26px; font-weight: 500; }
+.sb-valor { display: flex; align-items: baseline; justify-content: center; gap: 6px; height: 76px; border-radius: var(--r-md); background: var(--surface-2); font-size: 22px; font-weight: 700; }
+.sb-valor:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+.sb-valor input { max-width: 100%; height: 76px; padding: 0; border: 0; outline: none; background: none; color: inherit; text-align: right; font-size: 42px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.sb-meta { width: 100%; padding: 12px 16px; border-radius: var(--r-md); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 12px; background: var(--ok-bg); font-variant-numeric: tabular-nums; }
+.sb-meta[data-tom="revisar"] { background: var(--warn-bg); }
+.sb-meta-rot { font-size: 17px; font-weight: 500; }
+.sb-meta b { font-size: 26px; font-weight: 700; }
+.sb-meta p { flex-basis: 100%; margin: 0; font-size: 16px; line-height: 1.35; }
+.sb-meta p:empty { display: none; }
+.sb-usar { width: 100%; font-weight: 700; }
+.sb-usar:disabled { opacity: 0.4; }
+.sb-depois { justify-self: center; }
+.sheet-subida.is-festa.is-open .sb-trofeu { animation: sb-pula 520ms 160ms cubic-bezier(0.34, 1.56, 0.64, 1) backwards; }
+.sheet-subida.is-festa.is-open .sb-festa i { animation: sb-confete 900ms 320ms cubic-bezier(0.23, 1, 0.32, 1) backwards; }
+@keyframes sb-pula { from { transform: scale(0.4); opacity: 0; } }
+@keyframes sb-confete {
+  0% { opacity: 1; transform: rotate(var(--g)) translateY(-20px) scale(0.6); }
+  60% { opacity: 1; }
+  100% { opacity: 0; transform: rotate(var(--g)) translateY(-92px) rotate(160deg); }
+}
+.sb-festa i:nth-child(1) { --g: 0deg; }
+.sb-festa i:nth-child(2) { --g: 30deg; }
+.sb-festa i:nth-child(3) { --g: 60deg; }
+.sb-festa i:nth-child(4) { --g: 90deg; }
+.sb-festa i:nth-child(5) { --g: 120deg; }
+.sb-festa i:nth-child(6) { --g: 150deg; }
+.sb-festa i:nth-child(7) { --g: 180deg; }
+.sb-festa i:nth-child(8) { --g: 210deg; }
+.sb-festa i:nth-child(9) { --g: 240deg; }
+.sb-festa i:nth-child(10) { --g: 270deg; }
+.sb-festa i:nth-child(11) { --g: 300deg; }
+.sb-festa i:nth-child(12) { --g: 330deg; }
 
 /* ---------- Folhas genéricas do plano ---------- */
 .sheet-corpo { display: flex; flex-direction: column; gap: 14px; }

@@ -38,10 +38,8 @@ const ICONE = {
   igual: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h14M5 15h14"/></svg>',
   alerta: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17.5v.01"/></svg>',
   fogo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21c4 0 7-2.7 7-6.6 0-3.1-2-5.2-3.6-7.1-.4 1.7-1.3 2.9-2.6 3.4.3-3-1.1-5.8-3.8-7.7C9.3 6 5 8.6 5 14.4 5 18.3 8 21 12 21z"/></svg>',
-  dor: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-8-4.7-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 6.3-8 11-8 11z"/><path d="m11 9-1.5 3h4L12 15"/></svg>',
   bateria: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="7" width="17" height="10" rx="2.5"/><path d="M22 10.5v3M6 10.5v3"/></svg>',
   esforco: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
-  execucao: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>',
   seta: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   editar: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
   pausa: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5" width="4" height="14" rx="1.5"/><rect x="13.5" y="5" width="4" height="14" rx="1.5"/></svg>',
@@ -395,22 +393,40 @@ const seriesDaExSessao = (sessaoId, peId) => cache
   .sort((a, b) => a.criado_em.localeCompare(b.criado_em) || a.numero_serie - b.numero_serie);
 const ehTrabalho = (s) => (s.tipo || 'trabalho') === 'trabalho';
 
-/** Cada vez que o exercício foi feito no plano, em ordem: séries, carga, validade e recomendação. */
+/** Cada vez que o exercício foi feito no plano, em ordem: séries, carga de trabalho, 1RM médio e
+    recomendação. `motor` é a sessão no formato do motor de progressão. */
 function historicoDe(pe) {
   return linhasDe('exercicio_sessoes').filter((e) => e.plano_exercicio_id === pe.id).map((e) => {
     const s = linhaDe('sessoes', e.sessao_id);
     const series = seriesDaExSessao(e.sessao_id, pe.id);
     const trabalho = series.filter(ehTrabalho);
-    const cargas = new Set(trabalho.map((x) => x.carga_kg));
-    const carga = trabalho.length ? Math.max(...trabalho.map((x) => x.carga_kg || 0)) : null;
     const inicio = s ? s.inicio : (series[0] ? series[0].criado_em : e.atualizado_em);
+    const data = chaveData(inicio);
+    const motor = sessaoParaMotor(e, series, data);
+    const r = P.resumirSessao(motor, { min: pe.reps_min, series: pe.series });
     return {
-      e, s, inicio, data: chaveData(inicio), series, trabalho, carga, mistas: cargas.size > 1,
-      reps: trabalho.map((x) => x.repeticoes),
-      valida: trabalho.length >= pe.series && cargas.size === 1 && carga > 0 && e.tecnica_ok !== false && !e.dor,
-      rec: linhaDe('recomendacoes', e.id),
+      e, s, inicio, data, series, trabalho, motor, carga: r.carga, rm: r.rm, completa: r.completa,
+      reps: trabalho.map((x) => x.repeticoes), valida: r.completa, rec: linhaDe('recomendacoes', e.id),
     };
   }).filter((h) => h.trabalho.length).sort((a, b) => a.inicio.localeCompare(b.inicio));
+}
+
+const sessaoParaMotor = (e, series, data) => ({
+  registros: series.map((x) => ({ tipo: x.tipo || 'trabalho', carga: num(x.carga_kg), reps: x.repeticoes })),
+  metaCarga: num(e.carga_recomendada), metaReps: e.reps_recomendadas, data,
+});
+
+/** Roda o motor na sessão `h` do histórico, com só o que veio antes dela. */
+function avaliarNoHistorico(pe, h, hist) {
+  return P.avaliarSessao(h.motor, cfgDe(pe), hist.filter((x) => x.inicio < h.inicio && x.e.id !== h.e.id).map((x) => x.motor));
+}
+
+/* Cargas de uma sessão: "45" ou, com pesos diferentes, "45–50". */
+function fmtCargas(trabalho) {
+  const v = trabalho.map((x) => num(x.carga_kg)).filter((c) => c != null);
+  if (!v.length) return '—';
+  const a = Math.min(...v), b = Math.max(...v);
+  return a === b ? fmtKg(a) : `${fmtKg(a)}–${fmtKg(b)}`;
 }
 
 const recParaMotor = (r) => r && {
@@ -419,25 +435,43 @@ const recParaMotor = (r) => r && {
   cargaEscolhida: num(r.carga_escolhida), repsEscolhidas: r.reps_escolhidas,
 };
 
-/** Carga de trabalho validada: a da última sessão completa, com a mesma carga e boa execução. */
+/** Carga de trabalho validada: a da última sessão completa. */
 function cargaValidada(pe, hist = historicoDe(pe)) {
   const v = hist.filter((h) => h.valida);
   return v.length ? v[v.length - 1].carga : null;
 }
 
-function cfgDe(pe, hist) {
+function cfgDe(pe) {
   return {
-    min: pe.reps_min, max: pe.reps_max, series: pe.series, incremento: num(pe.incremento), progressaoReps: pe.progressao_reps,
-    cargasDisponiveis: pe.cargas_disponiveis, limiteQueda: pe.limite_queda ?? 3, cargaInicial: num(pe.carga_inicial),
-    cargaReferencia: cargaValidada(pe, hist) ?? num(pe.carga_inicial),
+    min: pe.reps_min, max: pe.reps_max, series: pe.series, incremento: num(pe.incremento),
+    cargasDisponiveis: (pe.cargas_disponiveis || []).map(Number), cargaInicial: num(pe.carga_inicial),
   };
+}
+
+/* A recomendação que vale para o próximo treino. As feitas pela regra antiga são recalculadas
+   na hora, sem mexer no que está gravado; escolha do usuário fica como está. */
+function recAtual(pe, h, hist) {
+  if (h.rec.carga_escolhida == null && h.rec.versao_algoritmo !== P.VERSAO_ALGORITMO) {
+    try { return avaliarNoHistorico(pe, h, hist) || recParaMotor(h.rec); } catch (e) { /* sem carga registrada */ }
+  }
+  return recParaMotor(h.rec);
 }
 
 /** A meta de hoje: a foto tirada no começo do exercício, ou a recomendação mais recente. */
 function alvoDe(pe, sessaoId) {
-  const hist = historicoDe(pe).filter((h) => h.e.sessao_id !== sessaoId && h.rec);
-  const ult = hist[hist.length - 1];
-  const alvo = P.alvoDaSessao(cfgDe(pe), ult ? recParaMotor(ult.rec) : null);
+  const hist = historicoDe(pe).filter((h) => h.e.sessao_id !== sessaoId);
+  const comRec = hist.filter((h) => h.rec);
+  const ult = comRec[comRec.length - 1];
+  const cfg = cfgDe(pe);
+  let alvo;
+  if (!ult) alvo = P.alvoDaSessao(cfg, null);
+  else {
+    const rec = recAtual(pe, ult, hist);
+    alvo = P.alvoDaSessao(cfg, rec, {
+      diasParado: P.diasEntre(ult.data, hojeK()),
+      piso: P.pisoDaCarga(hist.map((h) => h.motor), rec.cargaProxima ?? cfg.cargaInicial, cfg),
+    });
+  }
   if (sessaoId) {
     const e = linhaDe('exercicio_sessoes', idPar(sessaoId, pe.id));
     if (e && e.carga_recomendada != null && Array.isArray(e.reps_recomendadas)) {
@@ -460,18 +494,15 @@ function progressoDe(pe, hist = historicoDe(pe)) {
 
 const totalReps = (reps) => (reps || []).reduce((t, r) => t + r, 0);
 
-/* Evolução de uma sessão contra a anterior: carga maior, mais reps na mesma carga, igual ou queda. */
-function comparar(atual, anterior) {
-  if (!anterior || !atual) return { tipo: 'novo', dReps: null, dCarga: null };
-  const dCarga = Math.round(((atual.carga || 0) - (anterior.carga || 0)) * 1000) / 1000;
-  const dReps = totalReps(atual.reps) - totalReps(anterior.reps);
-  if (dCarga > 0) return { tipo: 'sobe', dReps, dCarga };
-  if (dCarga < 0) return { tipo: 'desce', dReps, dCarga };
-  return { tipo: dReps > 0 ? 'sobe' : dReps < 0 ? 'desce' : 'igual', dReps, dCarga };
-}
+/* A variação do 1RM médio entre duas sessões, curta: "+2,4%" ou "Carga nova". */
+const fmtVariacao = (cmp) => {
+  if (cmp.tipo === 'nova') return 'Carga nova';
+  const n = Math.round(cmp.pct * 10) / 10;
+  return `${n > 0 ? '+' : ''}${n.toLocaleString('pt-BR')}%`;
+};
 
 function analiseDe(pe, hist = historicoDe(pe)) {
-  return P.analisarHistorico(hist.map((h) => ({ carga: h.carga, reps: h.reps.slice(0, pe.series), valida: h.valida })), { limiarEstagnacao: pe.limiar_estagnacao || 3 });
+  return P.analisarHistorico(hist, { limiarEstagnacao: pe.limiar_estagnacao || 3 });
 }
 
 /* =====================================================================
@@ -530,42 +561,54 @@ function camposDoPlanoNaSerie(a, nome, dia, aquecimento) {
 }
 
 /** Roda o motor com o que foi registrado e grava a recomendação (mesmo id: sem duplicar). */
-function concluirExercicio(pe, sessaoId, { automatico = false } = {}) {
+function concluirExercicio(pe, sessaoId) {
   const e = garantirExSessao(pe, sessaoId);
-  const series = seriesDaExSessao(sessaoId, pe.id);
-  if (!series.some(ehTrabalho)) return null;
+  const hist = historicoDe(pe);
+  const h = hist.find((x) => x.e.id === e.id);
+  if (!h) return null;
   let r;
   try {
-    r = P.avaliarExercicio(series.map((s) => ({ tipo: s.tipo, carga: s.carga_kg, reps: s.repeticoes })), cfgDe(pe, historicoDe(pe).filter((h) => h.e.sessao_id !== sessaoId)), {
-      tecnica: e.tecnica_ok, esforco: e.esforco_ok, fadiga: e.fadiga, dor: e.dor,
-    });
+    r = avaliarNoHistorico(pe, h, hist);
   } catch (err) {
-    r = { acao: 'REVIEW_LOAD', cargaAtual: null, repsAtuais: series.filter(ehTrabalho).map((s) => s.repeticoes), cargaProxima: num(e.carga_recomendada), repsProximas: null, motivo: 'Séries sem carga registrada: confira a carga para o motor poder decidir.', requerRevisao: true, versao: P.VERSAO_ALGORITMO };
+    r = { acao: 'REVIEW_LOAD', cargaAtual: null, repsAtuais: h.reps, cargaProxima: num(e.carga_recomendada), repsProximas: null, motivo: 'Séries sem carga registrada: confira a carga para o motor poder decidir.', requerRevisao: true, versao: P.VERSAO_ALGORITMO };
   }
   if (!r) return null;
   if (!e.concluido_em) { e.concluido_em = agoraIso(); gravarLinha('exercicio_sessoes', e); }
   const antes = linhaDe('recomendacoes', e.id);
+  // A escolha do usuário fica, menos a carga informada numa subida que deixou de existir.
+  const mantem = antes && antes.carga_escolhida != null && !(subiu(antes) && !subiu(r));
+  let repsEscolhidas = mantem ? antes.reps_escolhidas : null;
+  const mudou = antes && JSON.stringify(antes.reps_atuais) !== JSON.stringify(r.repsAtuais);
+  if (mantem && mudou && subiu(antes) && num(antes.carga_escolhida) > (r.cargaAtual || 0)) {
+    repsEscolhidas = P.metaInicial(r.rmMedio, num(antes.carga_escolhida), cfgDe(pe)).reps;
+  }
   return gravarLinha('recomendacoes', {
     id: e.id, exercicio_sessao_id: e.id, plano_exercicio_id: pe.id, plano_id: pe.plano_id,
     acao: r.acao, carga_atual: r.cargaAtual, carga_proxima: r.cargaProxima, reps_atuais: r.repsAtuais, reps_proximas: r.repsProximas,
     motivo: r.motivo, requer_revisao: r.requerRevisao, versao_algoritmo: r.versao,
-    carga_escolhida: antes ? antes.carga_escolhida : null, reps_escolhidas: antes ? antes.reps_escolhidas : null,
-    decisao: antes ? antes.decisao : (automatico ? 'aceita' : 'aceita'), criado_em: antes ? antes.criado_em : agoraIso(),
+    carga_escolhida: mantem ? antes.carga_escolhida : null, reps_escolhidas: repsEscolhidas,
+    decisao: mantem ? antes.decisao : 'aceita', criado_em: antes ? antes.criado_em : agoraIso(),
   });
 }
 
+/* Todas as séries chegaram ao topo da faixa: hora de trocar de carga. */
+const subiu = (rec) => !!rec && (rec.acao === 'INCREASE_WEIGHT' || rec.acao === 'EQUIPMENT_LIMIT');
+
 /* Depois de cada série: com as séries de trabalho completas, a recomendação já sai (e se
-   refaz se vier série extra ou correção). */
+   refaz se vier série extra ou correção). Se a carga sobe, a comemoração abre em seguida. */
 function aposRegistrarSerie(serie) {
   if (!serie.plano_exercicio_id || !serie.sessao_id) return;
   const pe = linhaDe('plano_exercicios', serie.plano_exercicio_id);
   if (!pe) return;
-  const e = linhaDe('exercicio_sessoes', idPar(serie.sessao_id, pe.id));
+  const id = idPar(serie.sessao_id, pe.id);
+  const e = linhaDe('exercicio_sessoes', id);
   const feitas = seriesDaExSessao(serie.sessao_id, pe.id).filter(ehTrabalho).length;
   if (feitas >= pe.series || (e && e.concluido_em)) {
     const novo = !(e && e.concluido_em);
-    concluirExercicio(pe, serie.sessao_id, { automatico: true });
+    const jaSubia = !novo && subiu(linhaDe('recomendacoes', id));
+    const rec = concluirExercicio(pe, serie.sessao_id);
     if (novo) { estado.conclusaoNova = pe.id; vibrar(20); }
+    if (subiu(rec) && !jaSubia) agendarSubida(pe, id);
   }
 }
 
@@ -575,7 +618,7 @@ function encerrarSessao(a, fimMs) {
   if (!s) return null;
   const doTreino = cache.filter((x) => x.sessao_id === s.id);
   const pes = [...new Set(doTreino.map((x) => x.plano_exercicio_id).filter(Boolean))];
-  pes.forEach((id) => { const pe = linhaDe('plano_exercicios', id); if (pe) concluirExercicio(pe, s.id, { automatico: true }); });
+  pes.forEach((id) => { const pe = linhaDe('plano_exercicios', id); if (pe) concluirExercicio(pe, s.id); });
   const fim = doTreino.length ? Math.max(fimMs, ...doTreino.map((x) => Date.parse(x.criado_em))) : fimMs;
   s.fim = new Date(Math.min(fim, fimMs)).toISOString();
   s.status = doTreino.length ? 'concluida' : 'cancelada';
@@ -787,12 +830,12 @@ function textoCta() {
   return { main: n > c.pe.series ? 'Série extra' : `Série ${n} de ${c.pe.series}`, sub: `· ${fmtSerie(estado.reps, cargaAtual())}` };
 }
 
-function indicador(serie, metaReps, metaCarga) {
+/* Contra a meta daquela série; com outra carga, vale o equivalente pelo 1RM. */
+function indicador(serie, metaReps, metaCarga, pe) {
   if (metaReps == null) return 'igual';
-  const c = serie.carga_kg ?? 0;
-  if (metaCarga != null && c > metaCarga) return 'sobe';
-  if (metaCarga != null && c < metaCarga) return 'desce';
-  return serie.repeticoes > metaReps ? 'sobe' : serie.repeticoes === metaReps ? 'igual' : 'desce';
+  const c = num(serie.carga_kg);
+  const reps = c > 0 && metaCarga > 0 ? Math.floor(P.repsEquivalentes(c, serie.repeticoes, metaCarga, cfgDe(pe)) + 1e-6) : serie.repeticoes;
+  return reps > metaReps ? 'sobe' : reps === metaReps ? 'igual' : 'desce';
 }
 
 function renderPainelPlano() {
@@ -860,11 +903,13 @@ function renderPainelPlano() {
     if (s) l.classList.add('is-feita');
     l.innerHTML = '<span role="cell" class="pp-n"></span><span role="cell" class="pp-ult"></span><span role="cell" class="pp-alvo"></span><span role="cell" class="pp-hoje-c"></span>';
     l.querySelector('.pp-n').textContent = i + 1;
-    l.querySelector('.pp-ult').textContent = anterior && anterior.reps[i] != null ? anterior.reps[i] : '—';
+    const ult = anterior && anterior.trabalho[i];
+    l.querySelector('.pp-ult').textContent = ult ? ult.repeticoes : '—';
+    if (ult && ult.carga_kg != null && num(ult.carga_kg) !== anterior.carga) l.querySelector('.pp-ult').appendChild(el('small', null, `× ${fmtKg(ult.carga_kg)}`));
     l.querySelector('.pp-alvo').textContent = meta ?? (i >= pe.series ? 'extra' : '—');
     const cel = l.querySelector('.pp-hoje-c');
     if (s) {
-      const tipo = indicador(s, meta, alvo.carga);
+      const tipo = indicador(s, meta, alvo.carga, pe);
       const b = el('button', `pp-feito is-${tipo}`);
       b.type = 'button';
       b.innerHTML = `<b></b>${s.carga_kg != null && s.carga_kg !== alvo.carga ? '<small></small>' : ''}<i aria-hidden="true">${tipo === 'sobe' ? ICONE.sobe : tipo === 'desce' ? ICONE.desce : ICONE.igual}</i>`;
@@ -896,13 +941,6 @@ function renderPainelPlano() {
 
 /* ---------- Cartão de conclusão do exercício ---------- */
 
-const TOGGLES = [
-  ['tecnica_ok', 'Execução boa', ICONE.execucao, true],
-  ['esforco_ok', 'Esforço bom', ICONE.esforco, true],
-  ['fadiga', 'Cansado', ICONE.bateria, false],
-  ['dor', 'Dor', ICONE.dor, false],
-];
-
 function renderConclusao(c) {
   const conc = $('#plano-conclusao');
   const view = $('#view-exercicio');
@@ -913,15 +951,16 @@ function renderConclusao(c) {
   view.classList.toggle('is-concluido', !!mostrar);
   if (!mostrar) return;
 
-  const { pe, e, anterior, trabalho } = c;
+  const { pe, e, anterior } = c;
   const rot = P.ROTULOS[rec.acao] || { curto: rec.acao, tom: 'revisar' };
-  const atual = { carga: Math.max(...trabalho.map((s) => s.carga_kg || 0)), reps: trabalho.map((s) => s.repeticoes) };
-  const cmp = comparar(atual, anterior);
+  const atual = historicoDe(pe).find((h) => h.e.id === e.id);
+  if (!atual) { conc.hidden = true; return; }
+  const cmp = P.compararSessoes(atual, anterior);
   const escolhida = rec.carga_escolhida != null;
   const proxCarga = escolhida ? num(rec.carga_escolhida) : num(rec.carga_proxima);
   const proxReps = escolhida ? rec.reps_escolhidas : rec.reps_proximas;
 
-  conc.dataset.tom = e.dor ? 'revisar' : rot.tom;
+  conc.dataset.tom = rot.tom;
   conc.innerHTML = `
     <div class="pc-topo">
       <span class="pc-check">${ICONE.check}</span>
@@ -933,7 +972,6 @@ function renderConclusao(c) {
       <div class="pc-col"><span class="pc-rot">Hoje</span><b class="pc-hoje"></b><span class="pc-tot pc-tot-hoje"></span></div>
       <span class="pc-delta"></span>
     </div>
-    <div class="pc-flags" role="group" aria-label="Como foi"></div>
     <div class="pc-rec">
       <div class="pc-rec-topo"><span class="pc-acao"></span><span class="pc-ajustada" hidden>${ICONE.editar}Ajustado por você</span></div>
       <div class="pc-prox"><b class="pc-prox-carga"></b><span class="pc-prox-reps"></span></div>
@@ -947,37 +985,18 @@ function renderConclusao(c) {
     </div>`;
   conc.querySelector('.pc-nome').textContent = `${pe.nome} concluído`;
   conc.querySelector('.pc-ant').textContent = anterior ? fmtReps(anterior.reps) : 'Primeira vez';
-  conc.querySelector('.pc-tot-ant').textContent = anterior ? `${totalReps(anterior.reps)} reps · ${fmtKg(anterior.carga)} kg` : '';
+  conc.querySelector('.pc-tot-ant').textContent = anterior ? `${totalReps(anterior.reps)} reps · ${fmtCargas(anterior.trabalho)} kg` : '';
   conc.querySelector('.pc-hoje').textContent = fmtReps(atual.reps);
-  conc.querySelector('.pc-tot-hoje').textContent = `${totalReps(atual.reps)} reps · ${fmtKg(atual.carga)} kg`;
+  conc.querySelector('.pc-tot-hoje').textContent = `${totalReps(atual.reps)} reps · ${fmtCargas(atual.trabalho)} kg`;
   const delta = conc.querySelector('.pc-delta');
   if (cmp.tipo === 'novo') delta.remove();
   else {
     delta.classList.add(`is-${cmp.tipo}`);
-    delta.textContent = cmp.dCarga ? `${cmp.dCarga > 0 ? '+' : ''}${fmtKg(cmp.dCarga)} kg` : `${cmp.dReps > 0 ? '+' : ''}${cmp.dReps} reps`;
+    delta.textContent = fmtVariacao(cmp);
+    delta.setAttribute('aria-label', cmp.tipo === 'nova' ? 'Carga nova' : `${fmtVariacao(cmp)} no 1RM médio`);
   }
 
-  const flags = conc.querySelector('.pc-flags');
-  TOGGLES.forEach(([campo, rotulo, icone, bom]) => {
-    const b = el('button', 'pc-flag');
-    b.type = 'button';
-    const ligado = campo === 'tecnica_ok' || campo === 'esforco_ok' ? e[campo] !== false : !!e[campo];
-    b.dataset.ruim = String(ligado !== bom);
-    b.setAttribute('aria-pressed', String(ligado));
-    b.innerHTML = `${icone}<span></span>`;
-    b.lastChild.textContent = rotulo;
-    b.addEventListener('click', () => {
-      vibrar(8);
-      e[campo] = !ligado;
-      gravarLinha('exercicio_sessoes', e);
-      concluirExercicio(pe, e.sessao_id);
-      processarFila();
-      renderPainelPlano();
-    });
-    flags.appendChild(b);
-  });
-
-  conc.querySelector('.pc-acao').textContent = e.dor ? 'Parar e avaliar' : rot.curto;
+  conc.querySelector('.pc-acao').textContent = rot.curto;
   conc.querySelector('.pc-ajustada').hidden = !escolhida;
   conc.querySelector('.pc-prox-carga').textContent = proxCarga == null ? 'Sem sugestão' : kgTxt(proxCarga, pe);
   conc.querySelector('.pc-prox-reps').textContent = proxReps ? fmtReps(proxReps) : 'Revisão manual';
@@ -991,18 +1010,18 @@ function renderConclusao(c) {
     acoes.appendChild(b);
   };
   const cfg = cfgDe(pe);
-  const repsAtuaisNaFaixa = () => P.alvoDaSessao(cfg, { acao: 'REVIEW_LOAD', repsAtuais: atual.reps, cargaProxima: atual.carga }).reps;
-  if (!e.dor) {
-    if (rec.acao === 'DECREASE_WEIGHT' || rec.acao.startsWith('REVIEW')) {
-      botao('Manter carga', () => { escolherRecomendacao(rec, rec.carga_atual ?? atual.carga, repsAtuaisNaFaixa()); renderPainelPlano(); });
-    }
-    if (rec.acao.startsWith('REVIEW') && rec.acao !== 'REVIEW_INCOMPLETE') {
-      const menor = P.cargaVizinha(Math.round((rec.carga_atual ?? atual.carga) * 1000), 'down', Math.round(cfg.incremento * 1000), cfg.cargasDisponiveis) / 1000;
-      if (menor < (rec.carga_atual ?? atual.carga)) botao('Reduzir', () => { escolherRecomendacao(rec, menor, Array(pe.series).fill(pe.reps_min)); renderPainelPlano(); });
-    }
-    if (escolhida) botao('Usar sugestão', () => { voltarParaSugestao(rec); renderPainelPlano(); });
-    botao('Ajustar', () => abrirAjuste(conc.querySelector('.pc-ajuste'), pe, rec, proxCarga ?? atual.carga, proxReps || repsAtuaisNaFaixa()), 'is-sec');
+  const cargaMeta = num(e.carga_recomendada) ?? atual.carga;
+  const repsMantidas = () => {
+    const l = P.metaMantida(atual.reps.slice(0, pe.series), cfg, P.pisoDaCarga([atual.motor], cargaMeta, cfg));
+    while (l.length < pe.series) l.push(pe.reps_min);
+    return l;
+  };
+  if (subiu(rec)) botao('Informar peso', () => abrirSubida(pe, e.id));
+  if (rec.acao === 'DECREASE_WEIGHT') {
+    botao('Manter carga', () => { escolherRecomendacao(rec, cargaMeta, repsMantidas()); renderPainelPlano(); });
   }
+  if (escolhida) botao('Usar sugestão', () => { voltarParaSugestao(rec); renderPainelPlano(); });
+  botao('Ajustar', () => abrirAjuste(conc.querySelector('.pc-ajuste'), pe, rec, proxCarga ?? atual.carga, proxReps || repsMantidas()), 'is-sec');
 
   const proximo = proximoExercicioDoTreino(pe);
   const seguir = conc.querySelector('.pc-seguir');
@@ -1031,6 +1050,111 @@ function renderConclusao(c) {
     // A recomendação aparece logo abaixo da tabela: a tela desce até ela.
     setTimeout(() => conc.scrollIntoView({ block: 'nearest', behavior: reduzido ? 'auto' : 'smooth' }), 320);
   }
+}
+
+/* ---------- Subiu de peso: comemora e pergunta a próxima carga da máquina ---------- */
+
+let subida = null;
+
+/* Espera o retorno do botão "Registrar" antes de cobrir a tela. */
+function agendarSubida(pe, recId) {
+  setTimeout(() => {
+    if (estado.tela === 'exercicio' && estado.exercicio.toLowerCase() === pe.nome.toLowerCase() && !sheetAberto) abrirSubida(pe, recId);
+  }, 950);
+}
+
+const PERGUNTA_CARGA = { Halteres: 'Próximo halter disponível', Barra: 'Próximo peso na barra' };
+
+function abrirSubida(pe, recId) {
+  const rec = linhaDe('recomendacoes', recId);
+  const hist = historicoDe(pe);
+  const h = hist.find((x) => x.e.id === recId);
+  if (!rec || !h) return;
+  const r = avaliarNoHistorico(pe, h, hist);
+  if (!subiu(r)) return;
+  const atual = num(h.e.carga_recomendada) ?? r.cargaAtual;
+  const cfg = cfgDe(pe);
+  const passo = cfg.incremento;
+  const sugerida = r.acao === 'INCREASE_WEIGHT' ? r.cargaProxima : null;
+  subida = { pe, rec, r, atual, sugerida, carga: num(rec.carga_escolhida) ?? sugerida };
+  const corpo = $('#subida-corpo');
+  corpo.innerHTML = `
+    <div class="sb-topo">
+      <span class="sb-trofeu">${ICONE.trofeu}<span class="sb-festa" aria-hidden="true">${'<i></i>'.repeat(12)}</span></span>
+      <h2 id="subida-titulo">Subiu de peso!</h2>
+      <p class="sb-nome"></p>
+    </div>
+    <div class="sb-ideal">${ICONE.alvo}<span>Ideal</span><b></b></div>
+    <label class="sb-rot" for="subida-carga"></label>
+    <div class="sb-campo">
+      <button type="button" data-d="-1" aria-label="Menos peso">−</button>
+      <span class="sb-valor"><input id="subida-carga" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="done" maxlength="7"><span>kg</span></span>
+      <button type="button" data-d="1" aria-label="Mais peso">+</button>
+    </div>
+    <div class="sb-meta" aria-live="polite"><span class="sb-meta-rot">Meta</span><b></b><p></p></div>
+    <button type="button" class="btn-pri sb-usar"></button>
+    <button type="button" class="nav-txt sb-depois">Agora não</button>`;
+  corpo.querySelector('.sb-nome').textContent = pe.nome;
+  corpo.querySelector('.sb-ideal b').textContent = kgTxt(Math.round(r.cargaIdeal * 10) / 10, pe);
+  corpo.querySelector('.sb-rot').textContent = PERGUNTA_CARGA[pe.equipamento] || 'Próximo peso na máquina';
+  const input = $('#subida-carga');
+  input.value = subida.carga == null ? '' : fmtKg(subida.carga);
+  input.addEventListener('input', () => { subida.carga = lerNumero(input.value); renderSubida(); });
+  input.addEventListener('focus', () => input.select());
+  input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); input.blur(); } });
+  corpo.querySelectorAll('.sb-campo button').forEach((b) => b.addEventListener('click', () => {
+    vibrar(3);
+    const base = subida.carga > 0 ? subida.carga : atual;
+    const viz = P.cargaVizinha(Math.round(base * 1000), b.dataset.d === '1' ? 'up' : 'down', Math.round(passo * 1000), null) / 1000;
+    if (viz <= atual) return;
+    subida.carga = viz;
+    input.value = fmtKg(viz);
+    renderSubida();
+  }));
+  corpo.querySelector('.sb-usar').addEventListener('click', confirmarSubida);
+  corpo.querySelector('.sb-depois').addEventListener('click', fecharSheet);
+  renderSubida();
+  mostrarSheet($('#sheet-subida'));
+  $('#sheet-subida').classList.toggle('is-festa', !MOVE_REDUZIDO());
+  vibrar(30);
+  $('#anuncio').textContent = `Subiu de peso em ${pe.nome}. Informe o próximo peso disponível.`;
+}
+
+/* A meta se refaz a cada número digitado. Peso inválido ou grande demais trava o botão. */
+function renderSubida() {
+  const { pe, r, atual, carga } = subida;
+  const corpo = $('#subida-corpo');
+  const meta = corpo.querySelector('.sb-meta');
+  const usar = corpo.querySelector('.sb-usar');
+  const valida = carga > atual && carga <= 999;
+  const m = valida ? P.metaInicial(r.rmMedio, carga, cfgDe(pe)) : null;
+  subida.reps = m && !m.pesada ? m.reps : null;
+  $('#subida-carga').style.width = `${Math.max(2, $('#subida-carga').value.length) + 0.3}ch`;
+  meta.dataset.tom = subida.reps ? 'up' : 'revisar';
+  meta.querySelector('b').textContent = subida.reps ? fmtReps(m.reps) : '—';
+  meta.querySelector('p').textContent = !valida ? `Precisa ser mais que ${kgTxt(atual, pe)}.`
+    : m.pesada ? `Pesado demais por enquanto. Escolha menos ou siga com ${kgTxt(atual, pe)}.`
+      : m.previstas < pe.reps_min ? 'Começa com menos reps e sobe 1 por treino.' : '';
+  usar.disabled = !subida.reps;
+  usar.textContent = subida.reps ? `Usar ${kgTxt(carga, pe)}` : 'Usar';
+}
+
+function confirmarSubida() {
+  if (!subida || !subida.reps) return;
+  const { pe, rec, carga, sugerida, reps } = subida;
+  if (carga === sugerida) voltarParaSugestao(rec);
+  else escolherRecomendacao(rec, carga, reps);
+  // Com lista de cargas cadastrada, a informada passa a fazer parte dela.
+  if ((pe.cargas_disponiveis || []).length && !pe.cargas_disponiveis.map(Number).includes(carga)) {
+    pe.cargas_disponiveis = [...pe.cargas_disponiveis.map(Number), carga].sort((a, b) => a - b);
+    gravarLinha('plano_exercicios', pe);
+    processarFila();
+  }
+  subida = null;
+  vibrar(15);
+  fecharSheet();
+  renderPainelPlano();
+  $('#anuncio').textContent = `Próximo treino: ${kgTxt(carga, pe)}, ${reps.join(', ')} repetições`;
 }
 
 /* Ajustar a recomendação: carga em passos do incremento e reps de cada série. */
@@ -1125,14 +1249,12 @@ function abrirEdicaoSerie(id) {
       <div class="roleta-campo"><span class="eyebrow">Carga</span><div id="roleta-serie-carga"></div></div></section>
     <section class="ed-bloco"><span class="eyebrow ed-tit">${ICONE.fogo}Tipo</span><div class="dia-chips se-chips" data-campo="tipo"></div></section>
     <section class="ed-bloco"><span class="eyebrow ed-tit">${ICONE.esforco}Reps na reserva (RIR)</span><div class="dia-chips se-chips" data-campo="rir"></div></section>
-    <section class="ed-bloco"><span class="eyebrow ed-tit">${ICONE.execucao}Execução</span><div class="dia-chips se-chips" data-campo="qualidade"></div></section>
     <label class="ed-bloco"><span class="eyebrow ed-tit">${ICONE.editar}Observação</span>
       <textarea class="ed-nota" id="serie-nota" rows="2" maxlength="200" placeholder="Ex.: pegada mais aberta" autocapitalize="sentences"></textarea></label>
     <button type="button" class="btn-remover" id="serie-remover">Remover série</button>`;
   const opcoes = {
     tipo: [['trabalho', 'Trabalho'], ['aquecimento', 'Aquecimento']],
     rir: [[null, '—'], [0, '0'], [1, '1'], [2, '2'], [3, '3'], [4, '4+']],
-    qualidade: [[null, '—'], ['boa', 'Boa'], ['ruim', 'Ruim']],
   };
   corpo.querySelectorAll('.se-chips').forEach((g) => {
     const campo = g.dataset.campo;
@@ -1203,14 +1325,14 @@ function resumoDoPlano(sessaoId) {
     if (!pe) return null;
     const trab = seriesDaExSessao(sessaoId, pe.id).filter(ehTrabalho);
     if (!trab.length) return null;
-    const atual = { carga: Math.max(...trab.map((x) => x.carga_kg || 0)), reps: trab.map((x) => x.repeticoes) };
-    const anterior = anteriorDe(pe, sessaoId);
-    const metas = trab.map((x, i) => ({ meta: (e.reps_recomendadas || [])[i], feito: x.repeticoes, carga: x.carga_kg }))
-      .filter((m) => m.meta != null);
-    const batidas = metas.filter((m) => m.feito >= m.meta && (m.carga ?? 0) >= num(e.carga_recomendada)).length;
+    const hist = historicoDe(pe);
+    const atual = hist.find((h) => h.e.id === e.id);
+    const anterior = hist.filter((h) => h.inicio < atual.inicio).pop() || null;
+    const metas = trab.map((x, i) => ({ meta: (e.reps_recomendadas || [])[i], serie: x })).filter((m) => m.meta != null);
+    const batidas = metas.filter((m) => indicador(m.serie, m.meta, num(e.carga_recomendada), pe) !== 'desce').length;
     const volHoje = P.volume(trab.map((x) => ({ carga: x.carga_kg, reps: x.repeticoes })));
     const volAnt = anterior ? P.volume(anterior.trabalho.map((x) => ({ carga: x.carga_kg, reps: x.repeticoes }))) : null;
-    return { pe, e, atual, anterior, cmp: comparar(atual, anterior), rec: linhaDe('recomendacoes', e.id), metas: metas.length, batidas, volHoje, volAnt, ordem: DIAS.indexOf(pe.treino) * 100 + pe.ordem };
+    return { pe, e, atual, anterior, cmp: P.compararSessoes(atual, anterior), rec: linhaDe('recomendacoes', e.id), metas: metas.length, batidas, volHoje, volAnt, ordem: DIAS.indexOf(pe.treino) * 100 + pe.ordem };
   }).filter(Boolean).sort((a, b) => a.ordem - b.ordem);
   const metas = itens.reduce((t, x) => t + x.metas, 0);
   const batidas = itens.reduce((t, x) => t + x.batidas, 0);
@@ -1218,7 +1340,7 @@ function resumoDoPlano(sessaoId) {
   return {
     plano: p, semana: s.semana, itens,
     pctMetas: metas ? (batidas / metas) * 100 : null,
-    evoluiu: itens.filter((x) => x.cmp.tipo === 'sobe').length,
+    evoluiu: itens.filter((x) => x.cmp.tipo === 'sobe' || x.cmp.tipo === 'nova').length,
     manteve: itens.filter((x) => x.cmp.tipo === 'igual').length,
     caiu: itens.filter((x) => x.cmp.tipo === 'desce').length,
     volVar: comparaveis.length ? comparaveis.reduce((t, x) => t + x.volHoje - x.volAnt, 0) : null,
@@ -1266,9 +1388,9 @@ function renderResumoPlano(r) {
       <span class="rp-hoje"></span><span class="rp-seta" aria-hidden="true">${ICONE.seta}</span><span class="rp-prox"></span>`;
     l.querySelector('.rp-nome').textContent = x.pe.nome;
     l.querySelector('.rp-pill').textContent = escolhida ? 'Ajustado' : rot.curto;
-    l.querySelector('.rp-hoje').textContent = `${fmtKg(x.atual.carga)} · ${fmtReps(x.atual.reps)}`;
-    l.querySelector('.rp-prox').textContent = pc == null ? 'Revisar' : `${fmtKg(pc)} · ${pr ? fmtReps(pr) : 'revisar'}`;
-    l.setAttribute('aria-label', `${x.pe.nome}: hoje ${kgTxt(x.atual.carga)} ${fmtReps(x.atual.reps)}. Próximo ${pc == null ? 'revisar' : `${kgTxt(pc)} ${pr ? fmtReps(pr) : ''}`}. ${rot.curto}`);
+    l.querySelector('.rp-hoje').textContent = `${fmtCargas(x.atual.trabalho)} · ${x.atual.reps.join('/')}`;
+    l.querySelector('.rp-prox').textContent = pc == null ? 'Revisar' : `${fmtKg(pc)} · ${pr ? pr.join('/') : 'revisar'}`;
+    l.setAttribute('aria-label', `${x.pe.nome}: hoje ${fmtCargas(x.atual.trabalho)} kg ${fmtReps(x.atual.reps)}. Próximo ${pc == null ? 'revisar' : `${kgTxt(pc)} ${pr ? fmtReps(pr) : ''}`}. ${rot.curto}`);
     recs.appendChild(l);
   });
 }
@@ -1450,7 +1572,7 @@ function cartaoAlertas(p, dados) {
   dados.filter((d) => d.analise.status === 'estagnado').forEach((d) => add(ICONE.alerta, `${d.pe.nome}: ${d.analise.motivo}`, () => abrirExercicioPlano(d.pe.id)));
   dados.filter((d) => d.analise.status === 'regressao').forEach((d) => add(ICONE.desce, `${d.pe.nome}: ${d.analise.motivo}`, () => abrirExercicioPlano(d.pe.id)));
   const aConfirmar = dados.filter((d) => d.pe.carga_confirmada === false || d.pe.incremento_confirmado === false);
-  if (aConfirmar.length) add(ICONE.editar, `${aConfirmar.length} ${aConfirmar.length === 1 ? 'exercício com carga ou incremento' : 'exercícios com carga ou incremento'} a confirmar.`, () => { estado.planoTreino = aConfirmar[0].pe.treino; renderPlano(); requestAnimationFrame(() => $('#pl-ficha') && $('#pl-ficha').scrollIntoView({ block: 'start', behavior: MOVE_REDUZIDO() ? 'auto' : 'smooth' })); });
+  if (aConfirmar.length) add(ICONE.editar, `${aConfirmar.length} ${aConfirmar.length === 1 ? 'exercício com carga ou passo' : 'exercícios com carga ou passo'} a confirmar.`, () => { estado.planoTreino = aConfirmar[0].pe.treino; renderPlano(); requestAnimationFrame(() => $('#pl-ficha') && $('#pl-ficha').scrollIntoView({ block: 'start', behavior: MOVE_REDUZIDO() ? 'auto' : 'smooth' })); });
   const t = tempoDe(p);
   const temRevisao = linhasDe('revisoes_meta').some((r) => { const pe = linhaDe('plano_exercicios', r.plano_exercicio_id); return pe && pe.plano_id === p.id; });
   if (t.semana >= 5 && !temRevisao) add(ICONE.alvo, 'Já há 4 semanas de dados: dá para recalibrar as metas pela tendência de cada exercício.', () => { const d = dados.find((x) => x.hist.length >= 3); if (d) abrirExercicioPlano(d.pe.id); });
@@ -1841,8 +1963,7 @@ function renderExercicioPlano() {
 
 function graficosDoExercicio(pe, hist) {
   const c = cartao('pex-graf');
-  const opcoes = [['carga', 'Carga'], ['reps', 'Reps'], ['volume', 'Volume']];
-  if (pe.tipo_exercicio === 'composto') opcoes.push(['rm', '1RM']);
+  const opcoes = [['carga', 'Carga'], ['rm', '1RM'], ['reps', 'Reps'], ['volume', 'Volume']];
   if (!opcoes.some(([v]) => v === estado.pexGraf)) estado.pexGraf = 'carga';
   const chips = el('div', 'dia-chips pl-chips');
   chips.style.setProperty('--n', opcoes.length);
@@ -1905,13 +2026,8 @@ function graficosDoExercicio(pe, hist) {
     c.appendChild(sess.length ? criarBarrasDeslizantes(sess, pct, { cor: pe.treino }) : el('p', 'pl-texto', 'Sem dados ainda.'));
     c.appendChild(el('p', 'pl-texto pl-texto-sub', `Volume na convenção cadastrada (${MODOS_CARGA[pe.modo_carga].toLowerCase()}). Não compare com outras máquinas.`));
   } else {
-    const pontos = hist.map((h) => {
-      const boas = h.trabalho.filter((s) => s.repeticoes <= 10 && s.carga_kg > 0);
-      const m = Math.max(0, ...boas.map((s) => P.umRM(s.carga_kg, s.repeticoes)));
-      return m ? { x: h.data, y: Math.round(m * 10) / 10 } : null;
-    }).filter(Boolean);
-    c.appendChild(criarGraficoXY({ linhas: [{ nome: '1RM estimado', cor: laranja, pontos }], fmtY: (v) => `${fmtKg(v)} kg` }));
-    c.appendChild(el('p', 'pl-texto pl-texto-sub', 'Estimativa de Epley com séries de até 10 repetições. Não é um recorde real de uma repetição.'));
+    const pontos = hist.filter((h) => h.valida && h.rm > 0).map((h) => ({ x: h.data, y: Math.round(h.rm * 10) / 10, h }));
+    c.appendChild(criarGraficoXY({ linhas: [{ nome: '1RM médio', cor: laranja, pontos }], fmtY: (v) => `${fmtKg(v)} kg`, ler: (pt) => `${dataCurtinha(pt.x)} · ${fmtCargas(pt.h.trabalho)} kg · ${fmtReps(pt.h.reps)}` }));
   }
   return c;
 }
@@ -1925,7 +2041,7 @@ function historicoDoExercicio(pe, hist) {
     const rot = rec ? P.ROTULOS[rec.acao] || { curto: rec.acao, tom: 'revisar' } : null;
     l.innerHTML = '<span class="pex-s-data"></span><span class="pex-s-val"></span><span class="rp-pill"></span>';
     l.firstChild.textContent = dataCurtinha(h.data);
-    l.children[1].textContent = `${fmtKg(h.carga)} · ${fmtReps(h.reps)}${h.mistas ? ' · cargas mistas' : ''}`;
+    l.children[1].textContent = `${fmtCargas(h.trabalho)} · ${fmtReps(h.reps)}`;
     const pill = l.querySelector('.rp-pill');
     if (rot) { l.dataset.tom = rot.tom; pill.textContent = rec.carga_escolhida != null ? 'Ajustado' : rot.curto; } else pill.remove();
     c.appendChild(l);
@@ -1987,19 +2103,17 @@ function formularioExercicio(pe, novo) {
   campo('A carga representa', 'modo_carga', 'select', { opcoes: Object.entries(MODOS_CARGA), largo: true });
   campo('Carga inicial (kg)', 'carga_inicial', 'num', { alerta: pe.carga_confirmada === false });
   const meta = campo('Meta final (kg)', 'carga_meta');
-  campo('Incremento (kg)', 'incremento', 'num', { alerta: pe.incremento_confirmado === false });
+  campo('Passo (kg)', 'incremento', 'num', { alerta: pe.incremento_confirmado === false });
   campo('Séries', 'series');
-  campo('Cargas disponíveis', 'cargas_disponiveis', 'lista', { largo: true, placeholder: 'Ex.: 40; 42,5; 45 (vazio usa o incremento)' });
+  campo('Cargas disponíveis', 'cargas_disponiveis', 'lista', { largo: true, placeholder: 'Ex.: 40; 42,5; 45 (vazio usa o passo)' });
   campo('Reps mínimo', 'reps_min');
   campo('Reps máximo', 'reps_max');
-  campo('+ reps por treino', 'progressao_reps');
   campo('Descanso (s)', 'descanso_seg');
   campo('Estagnação (sessões)', 'limiar_estagnacao');
-  campo('Queda tolerada (reps)', 'limite_queda');
   campo('Tipo', 'tipo_exercicio', 'select', { opcoes: [['composto', 'Composto'], ['isolado', 'Isolado']] });
   campo('Alternativo de', 'grupo_alternativo', 'txt', { placeholder: 'Ex.: Leg press' });
   campo('Carga inicial confirmada', 'carga_confirmada', 'bool', { largo: true });
-  campo('Incremento confirmado', 'incremento_confirmado', 'bool', { largo: true });
+  campo('Passo confirmado', 'incremento_confirmado', 'bool', { largo: true });
   campo('Permite ir até a falha', 'permite_falha', 'bool', { largo: true });
   c.appendChild(f);
 
@@ -2056,13 +2170,12 @@ function salvarFormularioExercicio(c, erro, motivo) {
       pe[k] = n;
     }
   });
-  ['series', 'reps_min', 'reps_max', 'progressao_reps', 'descanso_seg', 'limiar_estagnacao', 'limite_queda'].forEach((k) => { if (pe[k] != null) pe[k] = Math.round(pe[k]); });
+  ['series', 'reps_min', 'reps_max', 'descanso_seg', 'limiar_estagnacao'].forEach((k) => { if (pe[k] != null) pe[k] = Math.round(pe[k]); });
   if (!pe.nome) return falha('Dê um nome ao exercício.');
   if (!ok) return falha('Preencha todos os números.');
-  if (!(pe.carga_inicial > 0 && pe.carga_meta > 0 && pe.incremento > 0)) return falha('Cargas e incremento precisam ser maiores que zero.');
+  if (!(pe.carga_inicial > 0 && pe.carga_meta > 0 && pe.incremento > 0)) return falha('Cargas e passo precisam ser maiores que zero.');
   if (!(pe.reps_min >= 1 && pe.reps_max >= pe.reps_min)) return falha('A faixa de repetições não fecha: o máximo precisa ser maior ou igual ao mínimo.');
   if (!(pe.series >= 1 && pe.series <= 10)) return falha('Séries: de 1 a 10.');
-  if (!(pe.progressao_reps >= 1)) return falha('Progressão de repetições: pelo menos 1.');
   if (!(pe.descanso_seg >= 0 && pe.descanso_seg <= 3600)) return falha('Descanso: de 0 a 3600 segundos.');
   if (!pe.plano_id) return falha('Crie um plano antes de adicionar exercícios.');
   const antes = peAberto.novo ? null : linhaDe('plano_exercicios', pe.id);
@@ -2476,6 +2589,7 @@ function ligarPlano() {
   $('#serie-cancelar').addEventListener('click', fecharSheet);
   $('#serie-salvar').addEventListener('click', salvarSerieEditada);
   ligarArrasteSheet($('#serie-grab'), $('#sheet-serie'));
+  ligarArrasteSheet($('#subida-grab'), $('#sheet-subida'));
   $('#pex-fechar').addEventListener('click', fecharSheet);
   ligarArrasteSheet($('#pex-grab'), $('#sheet-plano-ex'));
   $('#ped-cancelar').addEventListener('click', fecharSheet);

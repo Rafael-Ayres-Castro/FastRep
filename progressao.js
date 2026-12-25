@@ -15,21 +15,24 @@
 }(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSAO_ALGORITMO = '1.0.0';
+  const VERSAO_ALGORITMO = '2.0.0';
 
+  /* As ações REVIEW_TECHNIQUE, REVIEW_EFFORT, REVIEW_RECOVERY, REVIEW_MIXED_WEIGHTS e
+     STOP_AND_REVIEW são da versão 1: só continuam aqui para o histórico antigo ter rótulo. */
   const ACOES = {
     INCREASE_WEIGHT: 'INCREASE_WEIGHT',
     MAINTAIN_WEIGHT: 'MAINTAIN_WEIGHT',
     DECREASE_WEIGHT: 'DECREASE_WEIGHT',
     EQUIPMENT_LIMIT: 'EQUIPMENT_LIMIT',
     REVIEW_LOAD: 'REVIEW_LOAD',
-    REVIEW_TECHNIQUE: 'REVIEW_TECHNIQUE',
-    REVIEW_EFFORT: 'REVIEW_EFFORT',
-    REVIEW_RECOVERY: 'REVIEW_RECOVERY',
-    REVIEW_MIXED_WEIGHTS: 'REVIEW_MIXED_WEIGHTS',
     REVIEW_INCOMPLETE: 'REVIEW_INCOMPLETE',
-    STOP_AND_REVIEW: 'STOP_AND_REVIEW',
   };
+
+  const SALTO_MAXIMO = 1.2;      // uma subida nunca passa de 20% (ou de um passo, se for maior)
+  const REPS_MINIMAS = 5;        // menos que isso não serve para converter carga nem para recomeçar
+  const DIAS_DE_PAUSA = 21;      // parado há tanto tempo: volta à meta inicial da carga
+  const MARGEM = 0.01;           // 1RM médio: até 1% de diferença conta como "manteve"
+  const EPS = 1e-6;
 
   /* Como cada decisão aparece para o usuário: rótulo curto e o tom do indicador
      (subir = verde discreto, manter = neutro, revisar = laranja). Nada punitivo. */
@@ -37,13 +40,13 @@
     INCREASE_WEIGHT: { curto: 'Aumentar', tom: 'up' },
     MAINTAIN_WEIGHT: { curto: 'Manter', tom: 'neutro' },
     DECREASE_WEIGHT: { curto: 'Reduzir', tom: 'revisar' },
-    EQUIPMENT_LIMIT: { curto: 'Limite do equipamento', tom: 'revisar' },
+    EQUIPMENT_LIMIT: { curto: 'Limite do equipamento', tom: 'up' },
     REVIEW_LOAD: { curto: 'Reavaliar carga', tom: 'revisar' },
     REVIEW_TECHNIQUE: { curto: 'Reavaliar execução', tom: 'revisar' },
     REVIEW_EFFORT: { curto: 'Reavaliar esforço', tom: 'revisar' },
     REVIEW_RECOVERY: { curto: 'Reavaliar recuperação', tom: 'revisar' },
     REVIEW_MIXED_WEIGHTS: { curto: 'Revisar cargas', tom: 'revisar' },
-    REVIEW_INCOMPLETE: { curto: 'Séries incompletas', tom: 'revisar' },
+    REVIEW_INCOMPLETE: { curto: 'Incompleto', tom: 'revisar' },
     STOP_AND_REVIEW: { curto: 'Parar e avaliar', tom: 'revisar' },
   };
 
@@ -67,238 +70,273 @@
     return cargaMil - incrementoMil > 0 ? cargaMil - incrementoMil : cargaMil;
   }
 
-  /** Meta de repetições mantendo a carga: soma `progressao` reps no total, começando pela
-      última série abaixo do máximo e passando a sobra para a anterior. Nunca passa do máximo. */
-  function distribuirReps(reps, max, progressao) {
-    const prox = reps.map((r) => Math.min(max, r));
-    let resta = progressao;
-    for (let i = prox.length - 1; i >= 0 && resta > 0; i--) {
-      const cabe = max - prox[i];
-      const soma = Math.min(resta, cabe);
-      prox[i] += soma;
-      resta -= soma;
-    }
-    return prox;
+  /* ---------- 1RM: a moeda comum entre séries de cargas diferentes ---------- */
+
+  /** 1RM estimado (Epley). É uma estimativa: não é um recorde real de uma repetição. */
+  function umRM(carga, reps) {
+    if (!(carga > 0) || !(reps > 0)) return 0;
+    return carga * (1 + reps / 30);
   }
 
-  /**
-   * Regra de progressão de UMA sessão de um exercício (equivalente à referência em Python).
-   * `reps` são as repetições das séries de trabalho, na ordem.
-   */
-  function calcularProgressao({
-    carga,
-    reps,
-    min = 8,
-    max = 12,
-    incremento = 2.5,
-    progressaoReps = 2,
-    tecnica = true,
-    cargasDisponiveis = null,
-    dor = false,
-    fadiga = false,
-    cargasMistas = false,
-    esforco = true,
-    series = 3,
-    limiteQueda = 3,
-  } = {}) {
-    const cargaMil = mil(carga);
-    const incMil = mil(incremento);
-    if (
-      !Array.isArray(reps) || reps.length !== series || series < 1
-      || !Number.isFinite(cargaMil) || cargaMil <= 0
-      || !Number.isFinite(incMil) || incMil <= 0
-      || !(Number.isInteger(min) && Number.isInteger(max) && min > 0 && min <= max)
-      || !(Number.isInteger(progressaoReps) && progressaoReps >= 1)
-      || !reps.every(inteiroNaoNegativo)
-    ) {
-      throw new Error('Dados de treino inválidos');
-    }
+  /** Quantas repetições um 1RM rende numa carga (com casas decimais; nunca negativo). */
+  const repsPrevistas = (rm, carga) => Math.max(0, (rm / carga - 1) * 30);
 
-    const total = reps.reduce((t, r) => t + r, 0);
-    const abaixoMin = reps.filter((r) => r < min).length;
-    let proxMil = cargaMil;
-    let proxReps = null;
-    let revisar = false;
-    let acao;
-    let motivo;
+  const minimoUtil = (cfg) => Math.min(REPS_MINIMAS, cfg.min);
 
-    if (dor) {
-      acao = ACOES.STOP_AND_REVIEW;
-      proxMil = null;
-      revisar = true;
-      motivo = 'Dor relatada durante o exercício. Interrompa e avalie antes de continuar.';
-    } else if (cargasMistas) {
-      acao = ACOES.REVIEW_MIXED_WEIGHTS;
-      revisar = true;
-      motivo = 'Foram usadas cargas diferentes entre as séries. A carga de referência fica a mesma até você confirmar.';
-    } else if (!tecnica) {
-      acao = ACOES.REVIEW_TECHNIQUE;
-      revisar = true;
-      motivo = 'Execução marcada como inadequada. Priorize a qualidade do movimento antes de subir a carga.';
-    } else if (!esforco) {
-      acao = ACOES.REVIEW_EFFORT;
-      revisar = true;
-      motivo = 'Esforço insuficiente para avaliar a progressão.';
-    } else if (reps.every((r) => r >= max)) {
-      proxMil = cargaVizinha(cargaMil, 'up', incMil, cargasDisponiveis);
-      if (proxMil > cargaMil) {
-        acao = ACOES.INCREASE_WEIGHT;
-        proxReps = Array(series).fill(min);
-        motivo = 'Todas as séries chegaram ao máximo da faixa.';
-      } else {
-        acao = ACOES.EQUIPMENT_LIMIT;
-        proxReps = Array(series).fill(max);
-        revisar = true;
-        motivo = 'Não existe carga maior cadastrada para este equipamento.';
-      }
-    } else if (abaixoMin >= 2 || total <= series * min - limiteQueda) {
-      if (fadiga) {
-        acao = ACOES.REVIEW_RECOVERY;
-        revisar = true;
-        motivo = 'Queda de desempenho com fadiga relatada. Se foi algo do dia, mantenha a carga.';
-      } else {
-        proxMil = cargaVizinha(cargaMil, 'down', incMil, cargasDisponiveis);
-        if (proxMil < cargaMil) {
-          acao = ACOES.DECREASE_WEIGHT;
-          proxReps = Array(series).fill(min);
-          motivo = 'Desempenho abaixo da faixa de tolerância. Se foi sono ruim ou cansaço, dá para manter a carga.';
-        } else {
-          acao = ACOES.REVIEW_LOAD;
-          revisar = true;
-          motivo = 'Não existe carga menor disponível.';
-        }
-      }
-    } else {
-      acao = ACOES.MAINTAIN_WEIGHT;
-      proxReps = distribuirReps(reps, max, progressaoReps);
-      const somou = proxReps.reduce((t, r) => t + r, 0) - reps.reduce((t, r) => t + Math.min(max, r), 0);
-      motivo = somou === 1
-        ? 'Manter a carga e buscar mais uma repetição.'
-        : `Manter a carga e buscar até ${somou} repetições a mais.`;
-    }
-
-    return {
-      acao,
-      cargaAtual: kg(cargaMil),
-      repsAtuais: [...reps],
-      totalReps: total,
-      cargaProxima: proxMil == null ? null : kg(proxMil),
-      repsProximas: proxReps,
-      series,
-      motivo,
-      requerRevisao: revisar,
-      versao: VERSAO_ALGORITMO,
-    };
+  /** Quanto uma série vale, em repetições, na carga da meta. Série mais pesada com poucas
+      repetições (menos de 5) não é convertida: vale só o que foi feito. */
+  function repsEquivalentes(carga, reps, cargaMeta, cfg) {
+    if (mil(carga) === mil(cargaMeta) || (carga > cargaMeta && reps < minimoUtil(cfg))) return reps;
+    return repsPrevistas(umRM(carga, reps), cargaMeta);
   }
 
+  const ehTrabalho = (s) => (s.tipo || 'trabalho') === 'trabalho';
+  const serieValida = (s) => s.carga > 0 && Number.isFinite(s.carga) && inteiroNaoNegativo(s.reps);
+
+  /** As séries que contam: só as de trabalho e, se houver mais que o previsto, as de maior 1RM.
+      Voltam na ordem em que foram feitas, com `eq` (reps na carga da meta) e `rm`. */
+  function seriesQueContam(registros, cfg, cargaMeta) {
+    return (registros || []).filter(ehTrabalho)
+      .map((s, i) => {
+        const eq = repsEquivalentes(s.carga, s.reps, cargaMeta, cfg);
+        return { carga: s.carga, reps: s.reps, i, eq, rm: cargaMeta * (1 + eq / 30) };
+      })
+      .sort((a, b) => b.rm - a.rm || a.i - b.i)
+      .slice(0, cfg.series)
+      .sort((a, b) => a.i - b.i);
+  }
+
+  const mediaRM = (series) => (series.length ? series.reduce((t, s) => t + s.rm, 0) / series.length : 0);
+
+  /** Carga de trabalho da sessão: a que se repete nas séries (a do meio, na dúvida a menor). */
+  function cargaDeTrabalho(series) {
+    const v = series.map((s) => s.carga || 0).sort((a, b) => a - b);
+    return v.length ? v[Math.floor((v.length - 1) / 2)] : null;
+  }
+
+  /** Resumo de uma sessão para comparar e desenhar: { rm, carga, completa }. */
+  function resumirSessao({ registros, metaCarga }, cfg) {
+    const trabalho = (registros || []).filter(ehTrabalho);
+    if (!trabalho.length || !trabalho.every(serieValida)) return { rm: null, carga: cargaDeTrabalho(trabalho), completa: false };
+    const conta = seriesQueContam(trabalho, cfg, metaCarga > 0 ? metaCarga : cargaDeTrabalho(trabalho));
+    return { rm: mediaRM(conta), carga: cargaDeTrabalho(conta), completa: trabalho.length >= cfg.series };
+  }
+
+  /** Evolução entre duas sessões pelo 1RM médio. `nova`: a carga subiu e o 1RM ainda não passou. */
+  function compararSessoes(atual, anterior) {
+    if (!atual || !anterior || !atual.completa || !anterior.completa || !(atual.rm > 0) || !(anterior.rm > 0)) return { tipo: 'novo', pct: null };
+    const dif = atual.rm / anterior.rm - 1;
+    const pct = dif * 100;
+    if (dif > MARGEM) return { tipo: 'sobe', pct };
+    if (mil(atual.carga) > mil(anterior.carga)) return { tipo: 'nova', pct };
+    return { tipo: dif < -MARGEM ? 'desce' : 'igual', pct };
+  }
+
+  /* ---------- Regra de progressão ---------- */
+
+  /** Meta de recomeço numa carga nova. Subindo: o mínimo da faixa, ou as repetições que o 1RM
+      prevê, se forem menos (o passo do equipamento foi maior que o ideal). Descendo: a previsão,
+      até o máximo. `pesada`: a previsão é baixa demais para valer a troca. */
+  function metaInicial(rm, carga, cfg, { descendo = false } = {}) {
+    const previstas = Math.floor(repsPrevistas(rm, carga) + EPS);
+    const reps = Math.max(1, Math.min(descendo ? cfg.max : cfg.min, previstas));
+    return { previstas, reps: Array(cfg.series).fill(reps), pesada: previstas < minimoUtil(cfg) };
+  }
+
+  /** Carga em que o 1RM rende o mínimo da faixa (sem arredondar para o equipamento). */
+  const cargaIdeal = (rm, cfg) => rm / (1 + cfg.min / 30);
+
+  /** A carga existente mais próxima da ideal, sempre acima da atual e dentro do salto máximo.
+      `usadas`: cargas já feitas na sessão, que existem com certeza. Null se não há maior. */
+  function proximaCarga(atualMil, idealMil, cfg, usadas = []) {
+    const incMil = mil(cfg.incremento);
+    const lista = [...new Set((cfg.cargasDisponiveis || []).map(mil))].filter((w) => w > 0);
+    const extras = usadas.map(mil);
+    const limite = Math.max(atualMil * SALTO_MAXIMO, ...extras);
+    let opcoes;
+    if (lista.length) opcoes = [...lista, ...extras];
+    else {
+      opcoes = [...extras, atualMil + incMil];
+      for (let w = atualMil + 2 * incMil; w <= limite; w += incMil) opcoes.push(w);
+    }
+    opcoes = [...new Set(opcoes)].filter((w) => w > atualMil).sort((a, b) => a - b);
+    if (!opcoes.length) return null;
+    const cabem = opcoes.filter((w) => w <= limite + EPS);
+    if (!cabem.length) return opcoes[0];
+    return cabem.reduce((m, w) => (Math.abs(w - idealMil) < Math.abs(m - idealMil) - EPS ? w : m));
+  }
+
+  /** Mínimo cobrado numa carga: o da faixa, ou a meta com que ela começou, se foi menor.
+      `sessoes` em ordem; olha a sequência final feita com essa mesma carga na meta. */
+  function pisoDaCarga(sessoes, carga, cfg) {
+    let primeira = null;
+    for (let i = sessoes.length - 1; i >= 0 && mil(sessoes[i].metaCarga) === mil(carga); i--) primeira = sessoes[i];
+    const reps = primeira && Array.isArray(primeira.metaReps) ? primeira.metaReps.filter((r) => r > 0) : [];
+    return Math.min(cfg.min, ...reps);
+  }
+
+  /** Média de repetições (na carga da meta) abaixo do piso. */
+  const abaixoDoPiso = (conta, piso) => conta.reduce((t, s) => t + s.eq, 0) / conta.length < piso - EPS;
+
+  /** A sessão completa anterior, na mesma carga e sem pausa longa no meio, também ficou abaixo? */
+  function anteriorAbaixo(historico, sessao, cfg, piso) {
+    for (let i = historico.length - 1; i >= 0; i--) {
+      const h = historico[i];
+      if (mil(h.metaCarga) !== mil(sessao.metaCarga)) return false;
+      if (h.data && sessao.data && diasEntre(h.data, sessao.data) >= DIAS_DE_PAUSA) return false;
+      const trabalho = (h.registros || []).filter(ehTrabalho);
+      if (trabalho.length < cfg.series || !trabalho.every(serieValida)) continue;   // incompleta não conta
+      return abaixoDoPiso(seriesQueContam(trabalho, cfg, h.metaCarga), piso);
+    }
+    return false;
+  }
+
+  /** Mantendo a carga: +1 repetição por série sobre o que foi feito, entre o piso e o máximo. */
+  const metaMantida = (feitas, cfg, piso) => feitas.map((r) => Math.max(piso, Math.min(cfg.max, Math.floor(r + EPS) + 1)));
+
   /**
-   * Avalia o que foi registrado de um exercício numa sessão: separa aquecimento, detecta
-   * séries faltando e cargas diferentes, e só então aplica a regra.
-   * `registros`: [{ tipo: 'trabalho'|'aquecimento', carga, reps }] na ordem feita.
-   * `cfg`: configuração do exercício no plano (min, max, series, incremento…).
+   * O que fazer no próximo treino de um exercício.
+   *   sessao:    { registros: [{ tipo, carga, reps }], metaCarga, metaReps, data }
+   *   cfg:       { min, max, series, incremento, cargasDisponiveis }
+   *   historico: as sessões anteriores do exercício, no mesmo formato e em ordem
+   *
+   * 1. Cada série vira "repetições na carga da meta", pelo 1RM.
+   * 2. Todas valem o máximo da faixa → sobe para a carga em que o 1RM médio rende o mínimo.
+   * 3. Média abaixo do piso em 2 treinos seguidos → desce um passo.
+   * 4. Senão mantém a carga e pede +1 repetição por série.
    */
-  function avaliarExercicio(registros, cfg, flags = {}) {
-    const trabalho = (registros || []).filter((s) => (s.tipo || 'trabalho') === 'trabalho');
-    const series = cfg.series || 3;
-    const base = {
-      min: cfg.min, max: cfg.max, incremento: cfg.incremento, progressaoReps: cfg.progressaoReps || 2,
-      cargasDisponiveis: cfg.cargasDisponiveis, series, limiteQueda: cfg.limiteQueda ?? 3,
-      tecnica: flags.tecnica !== false, esforco: flags.esforco !== false, fadiga: !!flags.fadiga, dor: !!flags.dor,
-    };
+  function avaliarSessao(sessao, cfg, historico = []) {
+    const trabalho = (sessao.registros || []).filter(ehTrabalho);
     if (!trabalho.length) return null;
+    const { min, max, series } = cfg;
+    if (
+      !(Number.isInteger(series) && series >= 1) || !(mil(cfg.incremento) > 0)
+      || !(Number.isInteger(min) && Number.isInteger(max) && min > 0 && min <= max)
+      || !trabalho.every(serieValida)
+    ) throw new Error('Dados de treino inválidos');
 
-    const cargas = [...new Set(trabalho.map((s) => mil(s.carga ?? 0)))];
     const reps = trabalho.map((s) => s.reps);
-    const cargaRef = cargas.length === 1 ? kg(cargas[0]) : kg(Math.max(...cargas));
-
-    if (flags.dor) return calcularProgressao({ ...base, carga: cargaRef || cfg.cargaReferencia || 1, reps: completar(reps, series), dor: true });
+    let meta = kg(mil(sessao.metaCarga > 0 ? sessao.metaCarga : cargaDeTrabalho(trabalho)));
+    const piso = pisoDaCarga([...historico, { ...sessao, metaCarga: meta }], meta, cfg);
+    const resultado = (extra) => ({
+      cargaAtual: cargaDeTrabalho(trabalho), repsAtuais: reps, totalReps: reps.reduce((t, r) => t + r, 0),
+      series, requerRevisao: false, rmMedio: null, cargaIdeal: null, piso, versao: VERSAO_ALGORITMO, ...extra,
+    });
 
     if (trabalho.length < series) {
-      const ref = cfg.cargaReferencia ?? cargaRef;
-      return {
-        acao: ACOES.REVIEW_INCOMPLETE,
-        cargaAtual: cargaRef,
-        repsAtuais: reps,
-        totalReps: reps.reduce((t, r) => t + r, 0),
-        cargaProxima: ref,
-        repsProximas: null,
-        series,
-        motivo: `Foram ${trabalho.length} de ${series} séries de trabalho. A carga e a meta ficam as mesmas.`,
-        requerRevisao: true,
-        versao: VERSAO_ALGORITMO,
-      };
+      const alvo = Array.isArray(sessao.metaReps) && sessao.metaReps.length ? [...sessao.metaReps] : Array(series).fill(min);
+      return resultado({ acao: ACOES.REVIEW_INCOMPLETE, cargaProxima: meta, repsProximas: alvo, motivo: `Séries feitas: ${trabalho.length} de ${series}. Repete a carga e a meta.` });
     }
-    const usadas = trabalho.slice(0, series);
-    const mistas = new Set(usadas.map((s) => mil(s.carga ?? 0))).size > 1;
-    if (mistas) {
-      const r = calcularProgressao({ ...base, carga: cfg.cargaReferencia || cargaRef, reps: usadas.map((s) => s.reps), cargasMistas: true });
-      r.cargaAtual = cargaRef;
-      return r;
+
+    let conta = seriesQueContam(trabalho, cfg, meta);
+    const bateu = (l) => l.every((s) => s.eq >= max - EPS);
+    const original = meta;
+    const usada = conta[0].carga;
+    // Trocou de carga por conta própria em todas as séries, e com sobra: a meta passa a ser ela.
+    if (bateu(conta) && usada > meta && conta.every((s) => mil(s.carga) === mil(usada))) {
+      meta = kg(mil(usada));
+      conta = seriesQueContam(trabalho, cfg, meta);
     }
-    return calcularProgressao({ ...base, carga: kg(mil(usadas[0].carga)), reps: usadas.map((s) => s.reps) });
+    const rm = mediaRM(conta);
+    const base = { cargaAtual: cargaDeTrabalho(conta), rmMedio: rm };
+
+    if (bateu(conta)) {
+      const ideal = cargaIdeal(rm, cfg);
+      const pesadas = conta.filter((s) => s.carga > meta && s.reps >= minimoUtil(cfg)).map((s) => s.carga);
+      const prox = proximaCarga(mil(meta), mil(ideal), cfg, pesadas);
+      const inicio = prox == null ? null : metaInicial(rm, kg(prox), cfg);
+      if (!inicio || inicio.pesada) {
+        return resultado({
+          ...base, acao: ACOES.EQUIPMENT_LIMIT, cargaIdeal: ideal, cargaProxima: meta, repsProximas: Array(series).fill(max),
+          motivo: inicio ? `Você passou de fase, mas ${fmt(kg(prox))} kg ainda é um salto grande demais.` : 'Você passou de fase, mas não há carga maior cadastrada.',
+        });
+      }
+      return resultado({
+        ...base, acao: ACOES.INCREASE_WEIGHT, cargaIdeal: ideal, cargaProxima: kg(prox), repsProximas: inicio.reps,
+        motivo: `Todas as séries valem ${max} reps com ${fmt(meta)} kg.`,
+      });
+    }
+    if (mil(meta) > mil(original)) {
+      return resultado({
+        ...base, acao: ACOES.INCREASE_WEIGHT, cargaIdeal: cargaIdeal(rm, cfg), cargaProxima: meta,
+        repsProximas: metaMantida(conta.map((s) => s.eq), cfg, Math.min(min, ...conta.map((s) => s.reps))),
+        motivo: `Todas as séries valem ${max} reps com ${fmt(original)} kg.`,
+      });
+    }
+
+    const abaixo = abaixoDoPiso(conta, piso);
+    if (abaixo && anteriorAbaixo(historico, { ...sessao, metaCarga: meta }, cfg, piso)) {
+      const menor = cargaVizinha(mil(meta), 'down', mil(cfg.incremento), cfg.cargasDisponiveis);
+      if (menor < mil(meta)) {
+        return resultado({
+          ...base, acao: ACOES.DECREASE_WEIGHT, cargaProxima: kg(menor), repsProximas: metaInicial(rm, kg(menor), cfg, { descendo: true }).reps,
+          motivo: `Dois treinos seguidos abaixo de ${piso} reps de média.`,
+        });
+      }
+      return resultado({ ...base, acao: ACOES.REVIEW_LOAD, cargaProxima: meta, repsProximas: Array(series).fill(piso), requerRevisao: true, motivo: 'Dois treinos abaixo da meta e não existe carga menor.' });
+    }
+    return resultado({
+      ...base, acao: ACOES.MAINTAIN_WEIGHT, cargaProxima: meta, repsProximas: metaMantida(conta.map((s) => s.eq), cfg, piso),
+      motivo: abaixo
+        ? `Média abaixo de ${piso} reps. A carga só desce se repetir no próximo treino.`
+        : `Sobe quando todas as séries valerem ${max} reps.`,
+    });
   }
 
-  const completar = (reps, n) => (reps.length >= n ? reps.slice(0, n) : [...reps, ...Array(n - reps.length).fill(0)]);
-
   /**
-   * O que fazer hoje num exercício do plano, a partir da última recomendação válida.
-   * Sem histórico: carga inicial e o mínimo da faixa em todas as séries.
+   * A meta de hoje, a partir da última recomendação. Sem histórico: carga inicial e o mínimo da
+   * faixa. `diasParado` e `piso`: depois de uma pausa longa, volta à meta inicial da carga.
    */
-  function alvoDaSessao(cfg, ultima) {
-    const series = cfg.series || 3;
-    const inicial = { carga: cfg.cargaInicial, reps: Array(series).fill(cfg.min), origem: 'inicial', aviso: null };
-    if (!ultima) return inicial;
-    const ajustar = (reps) => completar(reps.map((r) => Math.max(cfg.min, Math.min(cfg.max, r))), series).map((r) => r || cfg.min);
+  function alvoDaSessao(cfg, ultima, { diasParado = 0, piso = cfg.min } = {}) {
+    const { series } = cfg;
+    if (!ultima) return { carga: cfg.cargaInicial, reps: Array(series).fill(cfg.min), origem: 'inicial', aviso: null };
+    const ajustar = (reps) => {
+      const l = (reps || []).filter((r) => r > 0).slice(0, series).map((r) => Math.min(cfg.max, r));
+      while (l.length < series) l.push(l.length ? l[l.length - 1] : piso);
+      return l;
+    };
     // Escolha do usuário vale mais que a sugestão.
     if (ultima.cargaEscolhida != null && Array.isArray(ultima.repsEscolhidas) && ultima.repsEscolhidas.length) {
       return { carga: Number(ultima.cargaEscolhida), reps: ajustar(ultima.repsEscolhidas), origem: 'ajustada', aviso: null };
     }
-    const ref = ultima.cargaProxima ?? ultima.cargaAtual ?? cfg.cargaInicial;
-    if (ultima.acao === ACOES.STOP_AND_REVIEW) {
-      return { carga: ultima.cargaAtual ?? cfg.cargaInicial, reps: Array(series).fill(cfg.min), origem: 'revisar', aviso: 'Houve dor na última vez. Avalie antes de fazer este exercício.' };
+    const carga = Number(ultima.cargaProxima ?? ultima.cargaAtual ?? cfg.cargaInicial);
+    const reps = ajustar(ultima.repsProximas || ultima.repsAtuais);
+    if (diasParado >= DIAS_DE_PAUSA) {
+      return { carga, reps: reps.map((r) => Math.min(r, piso)), origem: 'pausa', aviso: `${diasParado} dias sem este exercício: volta à meta inicial.` };
     }
-    if (Array.isArray(ultima.repsProximas) && ultima.repsProximas.length) {
-      return { carga: Number(ref), reps: ajustar(ultima.repsProximas), origem: 'recomendada', aviso: ultima.requerRevisao ? ultima.motivo : null };
-    }
-    // Revisão manual pendente: repete a carga de referência e as reps da última vez, dentro da faixa.
-    return { carga: Number(ref), reps: ajustar(ultima.repsAtuais || []), origem: 'revisar', aviso: ultima.motivo };
+    return { carga, reps, origem: 'recomendada', aviso: ultima.requerRevisao ? ultima.motivo : null };
   }
 
   /* ---------- Análise histórica ---------- */
 
   /**
-   * `sessoes`: as sessões de UM exercício em ordem cronológica:
-   *   [{ data, carga, reps: [..], valida }]  (valida = mesma carga nas séries, execução ok, sem dor)
+   * `sessoes`: as sessões de UM exercício em ordem cronológica: [{ carga, rm, valida }]
+   *   (valida = séries completas e com carga; rm = 1RM médio da sessão)
    * Devolve { status: 'sem_dados'|'evolucao'|'estavel'|'estagnado'|'regressao', motivo, queda }.
    */
   function analisarHistorico(sessoes, { limiarEstagnacao = 3 } = {}) {
-    const v = (sessoes || []).filter((s) => s.valida && s.carga > 0 && s.reps && s.reps.length);
+    const v = (sessoes || []).filter((s) => s.valida && s.carga > 0 && s.rm > 0);
     if (v.length < 2) return { status: 'sem_dados', motivo: 'Ainda poucas sessões para comparar.', queda: false };
-    const total = (s) => s.reps.reduce((t, r) => t + r, 0);
     const mesma = (a, b) => mil(a.carga) === mil(b.carga);
+    const caiu = (de, para) => mesma(de, para) && para.rm < de.rm * (1 - MARGEM);
     const ult = v[v.length - 1], ant = v[v.length - 2];
 
-    // Queda: mesma carga, menos repetições (depois de subir a carga, cair as reps é natural).
-    const queda = mesma(ult, ant) && total(ult) < total(ant);
+    // Queda: mesma carga e 1RM menor (depois de subir a carga, cair um pouco é natural).
+    const queda = caiu(ant, ult);
 
-    // Estagnação: N intervalos seguidos sem progresso, com a mesma carga (N+1 sessões).
+    // Estagnação: N sessões seguidas sem passar da primeira, com a mesma carga (N+1 sessões).
     if (v.length >= limiarEstagnacao + 1) {
       const janela = v.slice(-(limiarEstagnacao + 1));
-      const mesmaCarga = janela.every((s) => mesma(s, janela[0]));
-      const semProgresso = janela.slice(1).every((s, i) => total(s) <= total(janela[i]));
-      if (mesmaCarga && semProgresso) {
+      if (janela.every((s) => mesma(s, janela[0])) && janela.slice(1).every((s) => s.rm <= janela[0].rm * (1 + MARGEM))) {
         return { status: 'estagnado', motivo: `${limiarEstagnacao} sessões seguidas sem progresso com ${fmt(ult.carga)} kg. Vale avaliar sono, recuperação, técnica e programação.`, queda };
       }
     }
     // Regressão: duas quedas seguidas em condições comparáveis.
-    if (v.length >= 3) {
-      const [a, b, c] = v.slice(-3);
-      if (mesma(a, b) && mesma(b, c) && total(b) < total(a) && total(c) < total(b)) {
-        return { status: 'regressao', motivo: 'Duas quedas seguidas com a mesma carga. Avalie recuperação antes de insistir.', queda };
-      }
+    if (v.length >= 3 && caiu(v[v.length - 3], ant) && caiu(ant, ult)) {
+      return { status: 'regressao', motivo: 'Duas quedas seguidas com a mesma carga. Avalie recuperação antes de insistir.', queda };
     }
     if (mil(ult.carga) > mil(ant.carga)) return { status: 'evolucao', motivo: 'Carga aumentou.', queda };
-    if (mesma(ult, ant) && total(ult) > total(ant)) return { status: 'evolucao', motivo: `+${total(ult) - total(ant)} repetições com a mesma carga.`, queda };
+    if (ult.rm > ant.rm * (1 + MARGEM)) return { status: 'evolucao', motivo: `1RM médio +${fmt1((ult.rm / ant.rm - 1) * 100)}%.`, queda };
     return { status: 'estavel', motivo: 'Desempenho estável.', queda };
   }
 
@@ -320,12 +358,6 @@
   /** Referência visual do mês (1–4) por interpolação linear. Nunca decide carga. */
   function referenciaMensal(inicial, meta, mes, meses = 4) {
     return inicial + (meta - inicial) * (mes / meses);
-  }
-
-  /** 1RM estimado (Epley). É uma estimativa: não é um recorde real de uma repetição. */
-  function umRM(carga, reps) {
-    if (!(carga > 0) || !(reps > 0)) return 0;
-    return carga * (1 + reps / 30);
   }
 
   /** Volume das séries de trabalho concluídas: soma de carga × reps, na convenção cadastrada. */
@@ -403,10 +435,12 @@
   }
 
   const fmt = (n) => Number(n).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  const fmt1 = (n) => Number(n).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
 
   return {
     VERSAO_ALGORITMO, ACOES, ROTULOS,
-    calcularProgressao, avaliarExercicio, alvoDaSessao, distribuirReps, cargaVizinha,
+    avaliarSessao, alvoDaSessao, metaInicial, metaMantida, pisoDaCarga, cargaVizinha,
+    repsEquivalentes, resumirSessao, compararSessoes,
     analisarHistorico, fadigaAcumulada,
     progressoMeta, referenciaMensal, umRM, volume,
     dataFinal, sessoesPrevistasAte, tempoDoPlano, proximoTreino, somarDias, diasEntre,

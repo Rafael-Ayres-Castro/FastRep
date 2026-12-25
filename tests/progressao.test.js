@@ -4,235 +4,243 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const P = require('../progressao.js');
 
-const base = { carga: 42.5, min: 8, max: 12, incremento: 2.5, progressaoReps: 2 };
-const calc = (reps, extra = {}) => P.calcularProgressao({ ...base, reps, ...extra });
+/* Atalhos: [carga, reps] vira série de trabalho. */
+const w = (carga, ...reps) => reps.map((r) => [carga, r]);
+const ses = (metaCarga, metaReps, series, data = null) => ({ metaCarga, metaReps, data, registros: series.map(([carga, reps, tipo]) => ({ carga, reps, tipo })) });
+const S = { min: 8, max: 12, series: 3, incremento: 2.5, cargaInicial: 42.5 };   // supino
+const L = { min: 12, max: 15, series: 3, incremento: 1, cargaInicial: 8 };       // elevação lateral
+const conferir = (r, acao, carga, reps) => {
+  assert.equal(r.acao, acao);
+  assert.equal(r.cargaProxima, carga);
+  assert.deepEqual(r.repsProximas, reps);
+};
 
-test('tabela obrigatória: 42,5 kg, +2,5 kg, faixa 8–12, +2 reps', async (t) => {
+test('mesma carga: +1 rep por série até todas chegarem ao máximo', async (t) => {
   const casos = [
-    [[12, 12, 12], {}, 'INCREASE_WEIGHT', 45, [8, 8, 8]],
-    [[12, 9, 7], {}, 'MAINTAIN_WEIGHT', 42.5, [12, 9, 9]],
-    [[12, 10, 11], {}, 'MAINTAIN_WEIGHT', 42.5, [12, 11, 12]],
-    [[12, 11, 12], {}, 'MAINTAIN_WEIGHT', 42.5, [12, 12, 12]],
-    [[10, 10, 10], {}, 'MAINTAIN_WEIGHT', 42.5, [10, 10, 12]],
-    [[8, 8, 8], {}, 'MAINTAIN_WEIGHT', 42.5, [8, 8, 10]],
-    [[8, 7, 6], {}, 'DECREASE_WEIGHT', 40, [8, 8, 8]],
-    [[6, 5, 4], {}, 'DECREASE_WEIGHT', 40, [8, 8, 8]],
-    [[12, 12, 12], { tecnica: false }, 'REVIEW_TECHNIQUE', 42.5, null],
-    [[8, 7, 6], { fadiga: true }, 'REVIEW_RECOVERY', 42.5, null],
+    [S, 42.5, [8, 8, 8], 'MAINTAIN_WEIGHT', 42.5, [9, 9, 9]],
+    [S, 42.5, [10, 9, 8], 'MAINTAIN_WEIGHT', 42.5, [11, 10, 9]],
+    [S, 42.5, [12, 12, 11], 'MAINTAIN_WEIGHT', 42.5, [12, 12, 12]],
+    [S, 42.5, [14, 9, 8], 'MAINTAIN_WEIGHT', 42.5, [12, 10, 9]],
+    [S, 42.5, [12, 12, 12], 'INCREASE_WEIGHT', 47.5, [7, 7, 7]],      // 47,0 → 47,5; prevê 7,6
+    [S, 47.5, [12, 12, 12], 'INCREASE_WEIGHT', 52.5, [8, 8, 8]],
+    [S, 20, [12, 12, 12], 'INCREASE_WEIGHT', 22.5, [7, 7, 7]],
+    [L, 8, [14, 13, 12], 'MAINTAIN_WEIGHT', 8, [15, 14, 13]],
+    [L, 8, [15, 15, 15], 'INCREASE_WEIGHT', 9, [10, 10, 10]],         // 8,6 → 9; prevê 10
+    [{ ...S, min: 10, max: 15 }, 57.5, [15, 15, 15], 'INCREASE_WEIGHT', 65, [9, 9, 9]],
+    [{ ...S, min: 10, max: 15, incremento: 1 }, 12, [15, 15, 15], 'INCREASE_WEIGHT', 13, [10, 10, 10]],
   ];
-  for (const [reps, extra, acao, carga, prox] of casos) {
-    await t.test(`${reps.join('/')} ${JSON.stringify(extra)}`, () => {
-      const r = calc(reps, extra);
-      assert.equal(r.acao, acao);
-      assert.equal(r.cargaProxima, carga);
-      assert.deepEqual(r.repsProximas, prox);
-      assert.equal(r.requerRevisao, acao.startsWith('REVIEW'));
-    });
+  for (const [cfg, carga, reps, acao, prox, meta] of casos) {
+    await t.test(`${carga} kg × ${reps.join('/')}`, () => conferir(P.avaliarSessao(ses(carga, null, w(carga, ...reps)), cfg), acao, prox, meta));
   }
 });
 
-test('12/9/7 e 10/9/7 mantêm; limites de queda da faixa 8–12', () => {
-  assert.equal(calc([10, 9, 7]).acao, 'MAINTAIN_WEIGHT');
-  // 21 reps = 3×8 − 3: reduz
-  assert.equal(calc([8, 7, 6]).acao, 'DECREASE_WEIGHT');
-  // 22 reps e só uma abaixo do mínimo: mantém
-  assert.equal(calc([8, 8, 6]).acao, 'MAINTAIN_WEIGHT');
+test('cargas diferentes: cada série vale o que o 1RM diz na carga da meta', async (t) => {
+  const casos = [
+    [[[45, 12], [45, 12], [50, 9]], 'INCREASE_WEIGHT', 50, [8, 8, 8]],
+    [[[45, 12], [50, 10], [50, 8]], 'INCREASE_WEIGHT', 50, [8, 8, 8]],
+    [[[45, 12], [50, 12], [50, 11]], 'INCREASE_WEIGHT', 52.5, [8, 8, 8]],
+    [[[45, 12], [45, 12], [50, 7]], 'MAINTAIN_WEIGHT', 45, [12, 12, 12]],
+    [[[45, 12], [45, 10], [50, 9]], 'MAINTAIN_WEIGHT', 45, [12, 11, 12]],   // a forte não compensa a fraca
+  ];
+  for (const [series, acao, prox, meta] of casos) {
+    await t.test(series.map((x) => x.join('×')).join(' '), () => conferir(P.avaliarSessao(ses(45, null, series), S), acao, prox, meta));
+  }
+  assert.ok(Math.abs(P.repsEquivalentes(47.5, 8, 42.5, S) - 12.47) < 0.01);
+  assert.ok(Math.abs(P.repsEquivalentes(42.5, 12, 47.5, S) - 7.58) < 0.01);
+  assert.ok(Math.abs(P.repsEquivalentes(9, 10, 8, L) - 15) < 1e-9);
 });
 
-test('quando falta uma repetição para fechar o máximo, soma só uma', () => {
-  const r = calc([12, 11, 12]);
-  assert.deepEqual(r.repsProximas, [12, 12, 12]);
-  assert.match(r.motivo, /mais uma/);
+test('série pesada com menos de 5 reps não é convertida', () => {
+  assert.equal(P.repsEquivalentes(60, 3, 45, S), 3);
+  assert.equal(P.avaliarSessao(ses(45, null, [[45, 12], [45, 12], [60, 3]]), S).acao, 'MAINTAIN_WEIGHT');
 });
 
-test('meta nunca passa do máximo, mesmo com reps acima da faixa', () => {
-  const r = calc([14, 9, 7]);
-  assert.deepEqual(r.repsProximas, [12, 9, 9]);
+test('com 4 séries contam as 3 de maior 1RM, na ordem em que foram feitas', () => {
+  conferir(P.avaliarSessao(ses(45, null, w(45, 12, 12, 12, 6)), S), 'INCREASE_WEIGHT', 50, [7, 7, 7]);
+  conferir(P.avaliarSessao(ses(45, null, w(45, 9, 12, 12, 12)), S), 'INCREASE_WEIGHT', 50, [7, 7, 7]);
+  conferir(P.avaliarSessao(ses(45, null, [[45, 12], [45, 10], [45, 12], [50, 9]]), S), 'INCREASE_WEIGHT', 50, [8, 8, 8]);
+  conferir(P.avaliarSessao(ses(45, null, w(45, 11, 7, 10, 9)), S), 'MAINTAIN_WEIGHT', 45, [12, 11, 10]);
 });
 
-test('faixa 10–15', () => {
-  const o = { min: 10, max: 15 };
-  assert.deepEqual(calc([15, 15, 15], o).repsProximas, [10, 10, 10]);
-  assert.equal(calc([15, 15, 15], o).cargaProxima, 45);
-  assert.deepEqual(calc([15, 13, 12], o).repsProximas, [15, 13, 14]);
-  assert.deepEqual(calc([15, 15, 14], o).repsProximas, [15, 15, 15]);
-  // 27 = 3×10 − 3 reduz; 9/9/9 tem 3 abaixo do mínimo
-  assert.equal(calc([10, 9, 8], o).acao, 'DECREASE_WEIGHT');
-  assert.equal(calc([11, 10, 9], o).acao, 'MAINTAIN_WEIGHT');
+test('salto de no máximo 20%, ou de um passo se for maior', () => {
+  conferir(P.avaliarSessao(ses(45, null, w(45, 20, 20, 20)), S), 'INCREASE_WEIGHT', 52.5, [8, 8, 8]);
+  conferir(P.avaliarSessao(ses(3.5, null, w(3.5, 15, 15, 15)), { ...L, incremento: 0.5 }), 'INCREASE_WEIGHT', 4, [9, 9, 9]);
+  conferir(P.avaliarSessao(ses(8, null, w(8, 15, 15, 15)), { ...L, incremento: 2 }), 'INCREASE_WEIGHT', 10, [6, 6, 6]);
 });
 
-test('faixa 12–15', () => {
-  const o = { min: 12, max: 15 };
-  assert.deepEqual(calc([12, 12, 12], o).repsProximas, [12, 12, 14]);
-  assert.deepEqual(calc([15, 15, 15], o).repsProximas, [12, 12, 12]);
-  assert.equal(calc([11, 11, 12], o).acao, 'DECREASE_WEIGHT');
+test('próxima carga grande demais: fica na atual', () => {
+  const r = P.avaliarSessao(ses(8, null, w(8, 15, 15, 15)), { ...L, incremento: 5 });
+  conferir(r, 'EQUIPMENT_LIMIT', 8, [15, 15, 15]);
 });
 
-test('incrementos decimais sem erro de ponto flutuante', () => {
-  assert.equal(P.calcularProgressao({ carga: 21.25, reps: [15, 15, 15], min: 10, max: 15, incremento: 1.25 }).cargaProxima, 22.5);
-  assert.equal(P.calcularProgressao({ carga: 3.5, reps: [15, 15, 15], min: 12, max: 15, incremento: 0.5 }).cargaProxima, 4);
-  assert.equal(P.calcularProgressao({ carga: 0.1, reps: [12, 12, 12], incremento: 0.2 }).cargaProxima, 0.3);
-  assert.equal(P.calcularProgressao({ carga: 13.5, reps: [6, 5, 4], incremento: 1.25 }).cargaProxima, 12.25);
+test('trocou de carga por conta própria em todas as séries', () => {
+  conferir(P.avaliarSessao(ses(45, null, w(50, 8, 8, 8)), S), 'INCREASE_WEIGHT', 50, [9, 9, 9]);
+  conferir(P.avaliarSessao(ses(45, null, w(50, 12, 12, 12)), S), 'INCREASE_WEIGHT', 55, [8, 8, 8]);
+  conferir(P.avaliarSessao(ses(45, null, w(50, 7, 7, 7)), S), 'MAINTAIN_WEIGHT', 45, [12, 12, 12]);
+  // sem a meta gravada, vale a carga que se repete
+  conferir(P.avaliarSessao(ses(null, null, w(42.5, 9, 9, 9)), S), 'MAINTAIN_WEIGHT', 42.5, [10, 10, 10]);
 });
 
-test('lista de cargas do equipamento: próxima válida e limites', () => {
-  const lista = [37.5, 40, 42.5, 45, 47.5];
-  assert.equal(calc([12, 12, 12], { cargasDisponiveis: lista }).cargaProxima, 45);
-  assert.equal(calc([12, 12, 12], { cargasDisponiveis: [40, 42.5, 50] }).cargaProxima, 50);
-  const topo = calc([12, 12, 12], { carga: 47.5, cargasDisponiveis: lista });
-  assert.equal(topo.acao, 'EQUIPMENT_LIMIT');
-  assert.equal(topo.cargaProxima, 47.5);
-  assert.deepEqual(topo.repsProximas, [12, 12, 12]);
-  assert.ok(topo.requerRevisao);
-  const fundo = calc([6, 5, 4], { carga: 37.5, cargasDisponiveis: lista });
-  assert.equal(fundo.acao, 'REVIEW_LOAD');
-  assert.equal(fundo.cargaProxima, 37.5);
-  // sem lista, não reduz abaixo de zero
-  assert.equal(P.calcularProgressao({ carga: 2.5, reps: [4, 4, 4], incremento: 2.5 }).acao, 'REVIEW_LOAD');
+test('lista de cargas do equipamento', () => {
+  const com = (l) => ({ ...S, cargasDisponiveis: l });
+  assert.equal(P.avaliarSessao(ses(42.5, null, w(42.5, 12, 12, 12)), com([37.5, 40, 42.5, 45, 50])).cargaProxima, 45);
+  assert.equal(P.avaliarSessao(ses(42.5, null, w(42.5, 12, 12, 12)), com([42.5, 48, 55])).cargaProxima, 48);
+  conferir(P.avaliarSessao(ses(47.5, null, w(47.5, 12, 12, 12)), com([42.5, 47.5])), 'EQUIPMENT_LIMIT', 47.5, [12, 12, 12]);
+  // uma carga usada hoje existe, mesmo fora da lista
+  assert.equal(P.avaliarSessao(ses(45, null, [[45, 12], [45, 12], [50, 9]]), com([45])).cargaProxima, 50);
 });
 
-test('dor: parar e avaliar, sem carga sugerida', () => {
-  const r = calc([12, 12, 12], { dor: true });
-  assert.equal(r.acao, 'STOP_AND_REVIEW');
-  assert.equal(r.cargaProxima, null);
-  assert.equal(r.repsProximas, null);
-  assert.ok(r.requerRevisao);
+test('só desce depois de 2 treinos seguidos abaixo do mínimo', () => {
+  const ruim1 = ses(47.5, [8, 8, 8], w(47.5, 8, 7, 6), '2027-01-04');
+  const ruim2 = ses(47.5, [9, 8, 8], w(47.5, 8, 7, 7), '2027-01-11');
+  const bom = ses(47.5, [9, 8, 8], w(47.5, 8, 8, 8), '2027-01-11');
+  conferir(P.avaliarSessao(ruim1, S), 'MAINTAIN_WEIGHT', 47.5, [9, 8, 8]);
+  conferir(P.avaliarSessao(ruim2, S, [ruim1]), 'DECREASE_WEIGHT', 45, [9, 9, 9]);
+  // recuperou no meio: a contagem zera
+  assert.equal(P.avaliarSessao({ ...ruim2, data: '2027-01-18' }, S, [ruim1, bom]).acao, 'MAINTAIN_WEIGHT');
+  // sessão incompleta no meio não conta nem zera
+  const meia = ses(47.5, [9, 8, 8], w(47.5, 8, 8), '2027-01-08');
+  assert.equal(P.avaliarSessao(ruim2, S, [ruim1, meia]).acao, 'DECREASE_WEIGHT');
+  // com outra carga ou depois de 3 semanas parado, recomeça a contagem
+  assert.equal(P.avaliarSessao(ruim2, S, [ses(45, [8, 8, 8], w(45, 7, 7, 7), '2027-01-04')]).acao, 'MAINTAIN_WEIGHT');
+  assert.equal(P.avaliarSessao({ ...ruim2, data: '2027-01-25' }, S, [ruim1]).acao, 'MAINTAIN_WEIGHT');
+  // sem carga menor
+  const leve = { ...S, incremento: 2.5 };
+  assert.equal(P.avaliarSessao(ses(2.5, null, w(2.5, 6, 6, 6)), leve, [ses(2.5, null, w(2.5, 6, 6, 6))]).acao, 'REVIEW_LOAD');
 });
 
-test('esforço insuficiente e cargas mistas pedem revisão', () => {
-  assert.equal(calc([12, 12, 12], { esforco: false }).acao, 'REVIEW_EFFORT');
-  const m = calc([12, 12, 12], { cargasMistas: true });
-  assert.equal(m.acao, 'REVIEW_MIXED_WEIGHTS');
-  assert.equal(m.cargaProxima, 42.5);
+test('meta inicial abaixo da faixa vira o piso daquela carga', () => {
+  const h1 = ses(9, [10, 10, 10], w(9, 10, 10, 10));
+  const h2 = ses(9, [11, 11, 11], w(9, 10, 10, 10));
+  conferir(P.avaliarSessao(h1, L), 'MAINTAIN_WEIGHT', 9, [11, 11, 11]);
+  conferir(P.avaliarSessao(h2, L, [h1]), 'MAINTAIN_WEIGHT', 9, [11, 11, 11]);   // 10 é o esperado: não desce
+  const r1 = ses(9, [11, 11, 11], w(9, 10, 9, 9)), r2 = ses(9, [11, 10, 10], w(9, 9, 9, 9));
+  assert.equal(P.avaliarSessao(r1, L, [h1]).acao, 'MAINTAIN_WEIGHT');
+  assert.equal(P.avaliarSessao(r2, L, [h1, r1]).acao, 'DECREASE_WEIGHT');
+  assert.equal(P.pisoDaCarga([h1, h2], 9, L), 10);
+  assert.equal(P.pisoDaCarga([h1, h2], 8, L), 12);
+});
+
+test('séries faltando: repete a carga e a meta', () => {
+  const r = P.avaliarSessao(ses(45, [11, 11, 11], w(45, 12, 12)), S);
+  conferir(r, 'REVIEW_INCOMPLETE', 45, [11, 11, 11]);
+});
+
+test('aquecimento não conta; sem séries de trabalho não há recomendação', () => {
+  assert.equal(P.avaliarSessao(ses(42.5, null, [[20, 15, 'aquecimento'], ...w(42.5, 12, 12, 12)]), S).cargaProxima, 47.5);
+  assert.equal(P.avaliarSessao(ses(42.5, null, []), S), null);
+  assert.equal(P.avaliarSessao(ses(42.5, null, [[20, 10, 'aquecimento']]), S), null);
 });
 
 test('registros inválidos são recusados', () => {
-  assert.throws(() => calc([12, 12]), /inválidos/);
-  assert.throws(() => calc([12, -1, 12]), /inválidos/);
-  assert.throws(() => calc([12, 10.5, 12]), /inválidos/);
-  assert.throws(() => calc([12, 12, 12], { carga: 0 }), /inválidos/);
-  assert.throws(() => calc([12, 12, 12], { incremento: 0 }), /inválidos/);
-  assert.throws(() => calc([12, 12, 12], { min: 13 }), /inválidos/);
-  assert.throws(() => calc([12, 12, 12], { progressaoReps: 0 }), /inválidos/);
+  assert.throws(() => P.avaliarSessao(ses(42.5, null, w(42.5, 12, -1, 12)), S), /inválidos/);
+  assert.throws(() => P.avaliarSessao(ses(42.5, null, w(42.5, 12, 10.5, 12)), S), /inválidos/);
+  assert.throws(() => P.avaliarSessao(ses(42.5, null, w(null, 12, 12, 12)), S), /inválidos/);
+  assert.throws(() => P.avaliarSessao(ses(42.5, null, w(42.5, 12, 12, 12)), { ...S, incremento: 0 }), /inválidos/);
+  assert.throws(() => P.avaliarSessao(ses(42.5, null, w(42.5, 12, 12, 12)), { ...S, min: 13 }), /inválidos/);
 });
 
-test('o algoritmo não altera o resultado registrado', () => {
-  const reps = [12, 9, 7];
-  const r = calc(reps);
-  assert.deepEqual(reps, [12, 9, 7]);
-  assert.notEqual(r.repsAtuais, reps);
+test('decimais sem erro de ponto flutuante e sem alterar o que foi registrado', () => {
+  assert.equal(P.avaliarSessao(ses(21.25, null, w(21.25, 15, 15, 15)), { ...S, min: 10, max: 15, incremento: 1.25 }).cargaProxima, 23.75);
+  const s = ses(42.5, [9, 9, 9], w(42.5, 9, 9, 8));
+  const copia = JSON.parse(JSON.stringify(s));
+  P.avaliarSessao(s, S);
+  assert.deepEqual(JSON.parse(JSON.stringify(s)), copia);
 });
 
-/* ---------- avaliarExercicio: o que vem da tela ---------- */
-
-const cfg = { min: 8, max: 12, series: 3, incremento: 2.5, progressaoReps: 2, cargaReferencia: 42.5 };
-const s = (reps, carga = 42.5, tipo = 'trabalho') => ({ reps, carga, tipo });
-
-test('aquecimento não conta como série de trabalho', () => {
-  const r = P.avaliarExercicio([s(15, 20, 'aquecimento'), s(12), s(12), s(12)], cfg);
-  assert.equal(r.acao, 'INCREASE_WEIGHT');
-  assert.equal(r.cargaProxima, 45);
+test('16 semanas cumprindo todas as metas do supino', () => {
+  let meta = { carga: 42.5, reps: [8, 8, 8] };
+  const hist = [], cargas = [];
+  for (let i = 0; i < 16; i++) {
+    const s = ses(meta.carga, meta.reps, w(meta.carga, ...meta.reps));
+    const r = P.avaliarSessao(s, S, hist);
+    hist.push(s);
+    cargas.push(meta.carga);
+    meta = { carga: r.cargaProxima, reps: r.repsProximas };
+  }
+  assert.deepEqual([...new Set(cargas)], [42.5, 47.5, 52.5]);
+  assert.equal(cargas[5], 47.5);
+  assert.equal(meta.carga, 57.5);
 });
 
-test('séries incompletas: mantém carga e meta, pede revisão', () => {
-  const r = P.avaliarExercicio([s(12), s(11)], cfg);
-  assert.equal(r.acao, 'REVIEW_INCOMPLETE');
-  assert.equal(r.cargaProxima, 42.5);
-  assert.equal(r.repsProximas, null);
-  assert.ok(r.requerRevisao);
-});
+/* ---------- carga digitada na comemoração ---------- */
 
-test('cargas diferentes entre séries: revisão e referência mantida', () => {
-  const r = P.avaliarExercicio([s(12, 42.5), s(12, 45), s(10, 45)], cfg);
-  assert.equal(r.acao, 'REVIEW_MIXED_WEIGHTS');
-  assert.equal(r.cargaProxima, 42.5);
-});
-
-test('séries a mais além do planejado: avalia as primeiras', () => {
-  const r = P.avaliarExercicio([s(12), s(12), s(12), s(6)], cfg);
-  assert.equal(r.acao, 'INCREASE_WEIGHT');
-});
-
-test('sem séries de trabalho não há recomendação', () => {
-  assert.equal(P.avaliarExercicio([], cfg), null);
-  assert.equal(P.avaliarExercicio([s(10, 20, 'aquecimento')], cfg), null);
-});
-
-test('dor vinda da tela', () => {
-  assert.equal(P.avaliarExercicio([s(12), s(12)], cfg, { dor: true }).acao, 'STOP_AND_REVIEW');
+test('meta calculada para a carga que a máquina tem', () => {
+  const rm = 42.5 * 1.4;
+  assert.deepEqual(P.metaInicial(rm, 47.5, S).reps, [7, 7, 7]);
+  assert.deepEqual(P.metaInicial(rm, 47, S).reps, [7, 7, 7]);     // 7,98: ainda não são 8
+  assert.deepEqual(P.metaInicial(rm, 45, S).reps, [8, 8, 8]);
+  assert.equal(P.metaInicial(rm, 55, S).pesada, true);
+  assert.equal(P.metaInicial(rm, 50, S).pesada, false);
 });
 
 /* ---------- alvo do próximo treino ---------- */
 
-const pe = { cargaInicial: 42.5, min: 8, max: 12, series: 3 };
-
-test('primeiro treino do plano / histórico vazio: carga inicial e mínimo da faixa', () => {
-  assert.deepEqual(P.alvoDaSessao(pe, null), { carga: 42.5, reps: [8, 8, 8], origem: 'inicial', aviso: null });
+test('primeiro treino do plano: carga inicial e mínimo da faixa', () => {
+  assert.deepEqual(P.alvoDaSessao(S, null), { carga: 42.5, reps: [8, 8, 8], origem: 'inicial', aviso: null });
 });
 
-test('o próximo treino usa a recomendação anterior', () => {
-  const rec = calc([12, 9, 7]);
-  const a = P.alvoDaSessao(pe, rec);
-  assert.equal(a.carga, 42.5);
-  assert.deepEqual(a.reps, [12, 9, 9]);
-  const sobe = P.alvoDaSessao(pe, calc([12, 12, 12]));
-  assert.equal(sobe.carga, 45);
-  assert.deepEqual(sobe.reps, [8, 8, 8]);
+test('o próximo treino usa a recomendação, inclusive abaixo da faixa', () => {
+  const a = P.alvoDaSessao(S, P.avaliarSessao(ses(42.5, null, w(42.5, 12, 12, 12)), S));
+  assert.equal(a.carga, 47.5);
+  assert.deepEqual(a.reps, [7, 7, 7]);
 });
 
 test('ajuste manual do usuário prevalece', () => {
-  const rec = { ...calc([12, 12, 12]), cargaEscolhida: 42.5, repsEscolhidas: [12, 12, 12] };
-  const a = P.alvoDaSessao(pe, rec);
-  assert.equal(a.carga, 42.5);
+  const rec = { cargaProxima: 47.5, repsProximas: [7, 7, 7], cargaEscolhida: 45, repsEscolhidas: [8, 8, 8] };
+  const a = P.alvoDaSessao(S, rec, { diasParado: 40 });
+  assert.equal(a.carga, 45);
+  assert.deepEqual(a.reps, [8, 8, 8]);
   assert.equal(a.origem, 'ajustada');
 });
 
-test('revisão pendente repete a referência dentro da faixa', () => {
-  const a = P.alvoDaSessao(pe, calc([12, 12, 12], { tecnica: false }));
-  assert.equal(a.carga, 42.5);
-  assert.deepEqual(a.reps, [12, 12, 12]);
-  assert.ok(a.aviso);
-  const dor = P.alvoDaSessao(pe, calc([12, 12, 12], { dor: true }));
-  assert.equal(dor.origem, 'revisar');
-  assert.match(dor.aviso, /dor/i);
+test('volta de uma pausa de 3 semanas: mesma carga, meta inicial', () => {
+  const rec = { cargaProxima: 45, repsProximas: [12, 11, 11] };
+  assert.deepEqual(P.alvoDaSessao(S, rec, { diasParado: 20 }).reps, [12, 11, 11]);
+  const a = P.alvoDaSessao(S, rec, { diasParado: 21, piso: 7 });
+  assert.equal(a.carga, 45);
+  assert.deepEqual(a.reps, [7, 7, 7]);
+  assert.match(a.aviso, /21 dias/);
 });
 
-test('exercícios alternativos têm histórico independente (alvo vem só da própria recomendação)', () => {
-  const normal = { cargaInicial: 60, min: 8, max: 12, series: 3 };
-  const inclinado = { cargaInicial: 80, min: 8, max: 12, series: 3 };
-  const recNormal = P.calcularProgressao({ carga: 60, reps: [12, 12, 12], incremento: 5 });
-  assert.equal(P.alvoDaSessao(normal, recNormal).carga, 65);
-  assert.equal(P.alvoDaSessao(inclinado, null).carga, 80);
+/* ---------- evolução pelo 1RM médio ---------- */
+
+const res = (carga, ...reps) => P.resumirSessao(ses(carga, null, w(carga, ...reps)), S);
+
+test('comparação entre sessões: 1% de margem e carga nova', () => {
+  const tipo = (a, b) => P.compararSessoes(a, b).tipo;
+  assert.equal(tipo(res(45, 9, 9, 9), res(45, 8, 8, 8)), 'sobe');
+  assert.equal(tipo(res(45, 10, 10, 11), res(45, 10, 10, 10)), 'igual');
+  assert.equal(tipo(res(47.5, 8, 7, 6), res(47.5, 8, 8, 8)), 'desce');
+  assert.equal(tipo(res(47.5, 8, 8, 8), res(45, 12, 12, 12)), 'nova');
+  assert.equal(tipo(res(45, 9, 9), res(45, 8, 8, 8)), 'novo');       // incompleta não compara
+  assert.equal(tipo(res(45, 9, 9, 9), null), 'novo');
+  const mista = P.resumirSessao(ses(45, null, [[45, 12], [45, 12], [50, 9]]), S);
+  assert.equal(mista.carga, 45);
+  assert.ok(Math.abs(mista.rm - 63.67) < 0.01);
 });
 
 /* ---------- análise histórica ---------- */
 
-const ses = (carga, reps, valida = true) => ({ carga, reps, valida });
+const an = (...l) => P.analisarHistorico(l.map(([carga, reps, valida = true]) => ({ carga, rm: res(carga, ...reps).rm, valida })));
 
 test('estabilidade por uma ou duas sessões não gera alerta', () => {
-  assert.equal(P.analisarHistorico([ses(40, [10, 10, 10]), ses(40, [10, 10, 10])]).status, 'estavel');
-  assert.equal(P.analisarHistorico([ses(40, [10, 10, 10]), ses(40, [10, 10, 10]), ses(40, [10, 10, 10])]).status, 'estavel');
+  assert.equal(an([40, [10, 10, 10]]).status, 'sem_dados');
+  assert.equal(an([40, [10, 10, 10]], [40, [10, 10, 10]], [40, [10, 10, 10]]).status, 'estavel');
 });
 
-test('estagnação: 3 intervalos sem progresso (4 sessões) com a mesma carga', () => {
-  const h = [ses(40, [10, 10, 10]), ses(40, [10, 10, 10]), ses(40, [10, 10, 9]), ses(40, [10, 10, 9])];
-  assert.equal(P.analisarHistorico(h).status, 'estagnado');
+test('estagnação, regressão e evolução', () => {
+  assert.equal(an([40, [10, 10, 10]], [40, [10, 10, 10]], [40, [10, 10, 9]], [40, [10, 10, 9]]).status, 'estagnado');
+  assert.equal(an([40, [12, 11, 10]], [40, [11, 10, 10]], [40, [10, 10, 9]]).status, 'regressao');
+  assert.equal(an([40, [10, 10, 10]], [40, [11, 11, 11]]).status, 'evolucao');
+  // +1 rep na soma por treino parece "manteve" de um para o outro, mas não é estagnação
+  assert.equal(an([40, [10, 10, 10]], [40, [11, 10, 10]], [40, [11, 11, 10]], [40, [11, 11, 11]]).status, 'estavel');
 });
 
-test('regressão: duas quedas seguidas comparáveis', () => {
-  const h = [ses(40, [12, 11, 10]), ses(40, [11, 10, 10]), ses(40, [10, 10, 9])];
-  assert.equal(P.analisarHistorico(h).status, 'regressao');
-});
-
-test('queda de reps depois de subir a carga não é regressão', () => {
-  const h = [ses(40, [12, 12, 12]), ses(42.5, [8, 8, 8]), ses(42.5, [8, 8, 7])];
-  assert.notEqual(P.analisarHistorico(h).status, 'regressao');
-  assert.equal(P.analisarHistorico(h.slice(0, 2)).status, 'evolucao');
-});
-
-test('sessões inválidas (cargas mistas, execução ruim) ficam fora da comparação', () => {
-  const h = [ses(40, [10, 10, 10]), ses(40, [5, 5, 5], false), ses(40, [11, 10, 10])];
-  assert.equal(P.analisarHistorico(h).status, 'evolucao');
+test('queda de 1RM ao subir a carga não é regressão; sessão incompleta fica fora', () => {
+  assert.equal(an([40, [12, 12, 12]], [42.5, [8, 8, 8]]).status, 'evolucao');
+  assert.notEqual(an([40, [12, 12, 12]], [42.5, [8, 8, 8]], [42.5, [8, 8, 7]]).status, 'regressao');
+  assert.equal(an([40, [10, 10, 10]], [40, [5, 5, 5], false], [40, [11, 11, 10]]).status, 'evolucao');
 });
 
 test('fadiga acumulada quando vários exercícios caem juntos', () => {
