@@ -15,3 +15,4 @@
 - PWA estático, sem build. Rodar localmente com `python3 -m http.server 8080` dentro desta pasta e abrir http://localhost:8080.
 - Ao alterar qualquer arquivo do app, aumentar `VERSAO` em `sw.js` para o celular baixar a nova versão.
 - Publicado no GitHub Pages: https://rafael-ayres-castro.github.io/FastRep/
+- Estado do projeto e regra de progressão de carga: `PROGRESSAO.md`, nesta pasta. Ler antes de mexer em `progressao.js` ou `plano.js` e atualizar quando a regra mudar.
